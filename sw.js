@@ -10,7 +10,7 @@
  *  - Non-GET requests are never touched.
  */
 
-const CACHE = "nuestro-hogar-v160";
+const CACHE = "nuestro-hogar-v161";
 
 // The app shell. Keep this list explicit — only known static assets.
 const SHELL = [

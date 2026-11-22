@@ -285,7 +285,7 @@
   // ---------- constants ----------
   // Bump alongside sw.js's CACHE on every shipping change so the Settings
   // footer reflects the bundle the user is actually running.
-  var APP_VERSION = "v160";
+  var APP_VERSION = "v161";
   var PC = [ {c:"#2196F3",bg:"#e8f4fd"}, {c:"#E91E63",bg:"#fce4ec"} ]; // person colors
   var FC = { "Daily":"#FF6B35", "Weekly":"#4CAF50", "Biweekly":"#9C27B0", "Monthly":"#FF9800" };
   // Difficulty / effort: the weight used to split the workload fairly.
@@ -2505,7 +2505,7 @@
     // manual:true so a moved linked-after child isn't swept by syncAfterChores'
     // orphan-drop (it has no parent at toDate-N) the instant save() runs.
     S.occurrences[toKey] = { assignee: srcAssignee, done: false, doneAt: null, pinned: true, manual: true, lm: Date.now() };
-    occSheetCtx.date = new Date(toDate);
+    occSheetCtx.date = new Date(toDate); occSheetCtx.weekOffset = 0;
     save(); render();
   }
   // A move can shift the whole series ("this and future days") only when the
@@ -2571,7 +2571,7 @@
       var base = parseYmd(ch.startDate);
       if(base) ch.startDate = ymd(addDays(base, deltaDays));
     }
-    if(occSheetCtx){ occSheetCtx.date = new Date(toDate); occSheetCtx.pendingMove = null; }
+    if(occSheetCtx){ occSheetCtx.date = new Date(toDate); occSheetCtx.pendingMove = null; occSheetCtx.weekOffset = 0; }
     save(); render();
   }
   function modalOccurrence(){
@@ -2610,16 +2610,24 @@
         text: (p == null ? "Anyone" : S.names[p])
       }));
     });
-    // 14-day picker: this week + next week. Move-day lets you push any
-    // occurrence forward or backward across the week boundary without
-    // having to open the planner.
+    // Three-week picker (week before, the task's week, next week) with ‹ ›
+    // to page further. Weeks start on Monday, so without the week before a
+    // Monday task couldn't be moved back to the Sunday just before it.
     var wkStart = startOfWeek(date);
+    var wkOff = occSheetCtx.weekOffset || 0;
     var dayPick = h("div",{style:"display:flex;flex-direction:column;gap:6px;"});
-    [0, 1].forEach(function(weekIdx){
+    var pagerBtn = "border:1.5px solid var(--border);background:var(--surface);color:var(--text);font:inherit;font-weight:700;font-size:13px;border-radius:9px;padding:4px 12px;cursor:pointer;";
+    dayPick.appendChild(h("div",{style:"display:flex;justify-content:space-between;align-items:center;"},
+      h("button",{style:pagerBtn, title:"Earlier weeks", onClick:function(){ occSheetCtx.weekOffset = wkOff - 1; render(); }, text:"‹ Earlier"}),
+      wkOff ? h("button",{style:pagerBtn+"color:var(--accent-text);", onClick:function(){ occSheetCtx.weekOffset = 0; render(); }, text:"Back to this week"}) : null,
+      h("button",{style:pagerBtn, title:"Later weeks", onClick:function(){ occSheetCtx.weekOffset = wkOff + 1; render(); }, text:"Later ›"})
+    ));
+    [wkOff - 1, wkOff, wkOff + 1].forEach(function(weekIdx){
       var row = h("div",{style:"display:flex;gap:4px;"});
       var rowStart = addDays(wkStart, weekIdx * 7);
       var rowLabel = h("div",{style:"font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.08em;padding:0 2px;margin-bottom:-2px;",
-        text: weekIdx === 0 ? "This week" : "Next week"});
+        text: weekIdx === -1 ? "Week before" : weekIdx === 0 ? "This week" : weekIdx === 1 ? "Next week"
+          : "Week of " + rowStart.getDate() + " " + MONTHS[rowStart.getMonth()].slice(0,3)});
       var wrapEl = h("div",{}, rowLabel, row);
       for(var i = 0; i < 7; i++){
         (function(){
@@ -2684,7 +2692,7 @@
     var bodyChildren = [
       doneBtn,
       field("Assignee" + (fixed ? " · fixed" : ""), assignSeg),
-      field("Move day · this week or next", dayPick)
+      field("Move day", dayPick)
     ];
     // Template notes — surface here so whoever's doing the chore today can
     // see "use the green sponge" without having to dig into the editor.
