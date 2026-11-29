@@ -285,7 +285,7 @@
   // ---------- constants ----------
   // Bump alongside sw.js's CACHE on every shipping change so the Settings
   // footer reflects the bundle the user is actually running.
-  var APP_VERSION = "v161";
+  var APP_VERSION = "v162";
   var PC = [ {c:"#2196F3",bg:"#e8f4fd"}, {c:"#E91E63",bg:"#fce4ec"} ]; // person colors
   var FC = { "Daily":"#FF6B35", "Weekly":"#4CAF50", "Biweekly":"#9C27B0", "Monthly":"#FF9800" };
   // Difficulty / effort: the weight used to split the workload fairly.
@@ -433,6 +433,12 @@
     ];
   }
 
+  // A browser that has never synced this household (fresh login, cleared
+  // data) starts on the built-in example tasks. Its first download must
+  // REPLACE that, not merge: merging re-added long-deleted defaults
+  // ("Water the plants", ids 2/6/8) when the PC logged in on 2026-11-29.
+  var freshDevice = (function(){ try{ return localStorage.getItem("nh_synced") !== "1" && !localStorage.getItem("nh_chores"); }catch(e){ return false; } })();
+  function markSynced(){ freshDevice = false; try{ localStorage.setItem("nh_synced","1"); }catch(e){} }
   var S = {
     chores: load("nh_chores", defaultChores()),
     names:  load("nh_names", ["Nico","Caro"]),
@@ -1490,7 +1496,7 @@
           // adopt remote now — it would overwrite that just-made edit before our
           // push lands (dropped write). Our pending push will carry/merge it.
           if(pushTimer) return;
-          if(remoteAt>lastSyncedAt){ applyDoc(row.data); lastSyncedAt=remoteAt||Date.now(); saveLocal(); render(); }
+          if(remoteAt>lastSyncedAt || freshDevice){ applyDoc(row.data, freshDevice); markSynced(); lastSyncedAt=remoteAt||Date.now(); saveLocal(); render(); }
         }).catch(function(){});
     });
   }
@@ -1515,7 +1521,7 @@
             var remoteAt = row.updated_at ? Date.parse(row.updated_at) : 0;
             if(remoteAt > lastSyncedAt){
               mergingForPush = true;
-              try{ applyDoc(row.data); } finally { mergingForPush = false; }
+              try{ applyDoc(row.data, freshDevice); markSynced(); } finally { mergingForPush = false; }
               saveLocal(); render();
             }
           }
