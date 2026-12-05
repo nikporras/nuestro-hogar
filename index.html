@@ -285,7 +285,7 @@
   // ---------- constants ----------
   // Bump alongside sw.js's CACHE on every shipping change so the Settings
   // footer reflects the bundle the user is actually running.
-  var APP_VERSION = "v162";
+  var APP_VERSION = "v163";
   var PC = [ {c:"#2196F3",bg:"#e8f4fd"}, {c:"#E91E63",bg:"#fce4ec"} ]; // person colors
   var FC = { "Daily":"#FF6B35", "Weekly":"#4CAF50", "Biweekly":"#9C27B0", "Monthly":"#FF9800" };
   // Difficulty / effort: the weight used to split the workload fairly.
@@ -760,7 +760,9 @@
         } else if(o.cover === p){
           // Holiday ended for p — resolve the leftover cover cards.
           if(o.done){ delete o.cover; }
-          else if(dStr < todayStr){ S.occurrences[key] = { tombstone:true }; } // skipped while away
+          // lm matters: an unstamped skip loses every merge to a stale
+          // "undone" copy of the card, which then breaks the streak.
+          else if(dStr < todayStr){ S.occurrences[key] = { tombstone:true, lm:Date.now() }; } // skipped while away
           else { delete o.cover; } // back now — restore the obligation
         }
       });
@@ -794,7 +796,7 @@
       if(overdue.length === 0) return;
       overdue.sort(function(a,b){ return a.dStr < b.dStr ? 1 : -1; }); // newest first
       var carryAssignee = overdue[0].assignee;
-      overdue.forEach(function(item){ S.occurrences[item.key] = { tombstone: true }; });
+      overdue.forEach(function(item){ S.occurrences[item.key] = { tombstone: true, lm: Date.now() }; });
       var todayKey = occKey(c.id, TODAY);
       if(S.occurrences[todayKey]) return; // today already has a card/skip — respect it
       S.occurrences[todayKey] = { assignee: carryAssignee, done:false, doneAt:null, pinned:true, rolled:true };
