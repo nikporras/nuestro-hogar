@@ -183,6 +183,12 @@ Deno.serve(async () => {
   // undone, non-tombstone, non-cover tasks for today, plus an overdue count.
   const { data: allSubs } = await supabase.from("push_subscriptions").select("*");
   let digests = 0;
+  // Diagnostic: phones whose login email matches USER_1_EMAIL / USER_2_EMAIL.
+  // Fewer than all of them means a secret is wrong or a phone uses another login.
+  const phonesTotal = (allSubs ?? []).length;
+  const phonesByUser = [0, 1].map((i) => (allSubs ?? [])
+    .filter((s: any) => EMAIL_TO_INDEX[String(s.email ?? "").toLowerCase()] === i).length);
+  const phonesMatched = phonesByUser[0] + phonesByUser[1];
   for (const s of allSubs ?? []) {
     if (!s.tz || !s.email) continue;
     const pref = (s.digest ?? "9am");
@@ -274,7 +280,7 @@ Deno.serve(async () => {
   }
 
   return new Response(
-    JSON.stringify({ reminders: reminderPushes, digests, redemptions: redPushes, users_configured: USERS_CONFIGURED }),
+    JSON.stringify({ reminders: reminderPushes, digests, redemptions: redPushes, users_configured: USERS_CONFIGURED, phones_matched: phonesMatched, phones_total: phonesTotal, phones_by_user: phonesByUser }),
     { headers: { "Content-Type": "application/json" } },
   );
 });
