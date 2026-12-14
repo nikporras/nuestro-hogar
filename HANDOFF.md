@@ -3,7 +3,7 @@
 Read this first, then `index.html`. Current app version: **v163** (Edge Function updated separately, see §6).
 
 ## 1. What it is
-"Olympaws" (repo `nikporras/nuestro-hogar`) — a household chore PWA for **two people: Nico (index 0, porras456@hotmail.com, Android) and Caro (index 1, carolina.montecchi@gmail.com, iPhone)**. Served from **GitHub Pages off `main`**. Each phone sets "This phone is used by" in Settings (`S.deviceUser`).
+"Olympaws" (repo `nikporras/nuestro-hogar`) — a household chore PWA for **two people: Nico (index 0, user 1, Android) and Caro (index 1, user 2, iPhone)**. Their login emails are not kept in this repo: the Edge Function reads them from its secrets `USER_1_EMAIL` and `USER_2_EMAIL`. Served from **GitHub Pages off `main`**. Each phone sets "This phone is used by" in Settings (`S.deviceUser`).
 
 ## 2. Workflow (important)
 - Dev branch: `claude/epic-ramanujan-yxjw7o` (v150 was built on `ccr-f8afecab-50yqqe`). After every change: commit → push branch → `git checkout main && git merge --ff-only <branch> && git push origin main` → back to branch. Pages deploys from `main`.
@@ -16,7 +16,7 @@ Read this first, then `index.html`. Current app version: **v163** (Edge Function
 - **Single file `index.html`** (~4600 lines): inline CSS (tokens on `:root`, light/dark) + one vanilla ES5 IIFE. DOM built with `h(tag, attrs, ...children)` (`text:` = textContent; no innerHTML of user data). One `render()` rebuilds `#root`.
 - `sw.js` caches app shell (versioned), network-first navigation, push + notificationclick handlers (icon = `icons/icon-192.png`, badge = `icons/badge-mono.png` monochrome paw).
 - **Supabase**: magic-link/OTP auth; state in ONE row `household_state` (id=1, `data` JSON); `push_subscriptions` table (endpoint, email, p256dh, auth, tz, **digest**); dedup tables `sent_notifications`, `sent_redemptions`, `sent_digests_v2`; Cron job (pg_cron, Integrations → Cron → Jobs, active) calls the Edge Function.
-- **Edge Function** source is versioned at `supabase/functions/reminder-scheduler/index.ts` but **deployed manually** by pasting into the Supabase dashboard.
+- **Edge Function** source is versioned at `supabase/functions/reminder-scheduler/index.ts` but **deployed separately** (Supabase function slug `send-reminders`, JWT check off): paste it into the dashboard or deploy it through the Supabase connector.
 
 ## 4. Data model (S)
 - `chores` = templates `{id, name, icon, effort 1–3, freq Daily|Weekly|Biweekly|Monthly, assignee 0|1|null, rotate (Alternate), pinned (Fixed), weekdays[], startDate, recurrenceMode "calendar"|"afterCompletion", linkedAfter {taskId, days}, kind "oneTime", archived, notes}`.

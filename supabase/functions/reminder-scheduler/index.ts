@@ -5,7 +5,10 @@
 // windows and repeating reminders are caught promptly).
 //
 // Requires env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, VAPID_PUBLIC_KEY,
-// VAPID_PRIVATE_KEY, (optional) VAPID_SUBJECT.
+// VAPID_PRIVATE_KEY, USER_1_EMAIL, USER_2_EMAIL, (optional) VAPID_SUBJECT.
+// USER_1_EMAIL / USER_2_EMAIL are the login emails of person 1 (index 0) and
+// person 2 (index 1). They live in the function's secrets, not in this file,
+// so the public repo carries no personal addresses.
 //
 // Schema this version needs (run both in the SQL editor):
 //   -- per-phone digest preference ('off' | '9am' | '6pm' | 'both'; null = '9am')
@@ -30,8 +33,20 @@ const supabase = createClient(
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
 );
 
+// Who is who: login email -> person index. Read from secrets (see header).
+const USER_EMAILS: string[] = ["USER_1_EMAIL", "USER_2_EMAIL"]
+  .map((k) => (Deno.env.get(k) ?? "").trim().toLowerCase());
+const EMAIL_TO_INDEX: Record<string, number> = {};
+USER_EMAILS.forEach((e, i) => { if (e) EMAIL_TO_INDEX[e] = i; });
+const USERS_CONFIGURED = Object.keys(EMAIL_TO_INDEX).length;
+if (USERS_CONFIGURED < 2) {
+  console.warn("USER_1_EMAIL / USER_2_EMAIL not both set: per-person notifications can't be targeted.");
+}
+
 webpush.setVapidDetails(
-  Deno.env.get("VAPID_SUBJECT") ?? "mailto:porras456@hotmail.com",
+  // Push services want a contact: VAPID_SUBJECT if set, else person 1's email.
+  Deno.env.get("VAPID_SUBJECT") ??
+    (USER_EMAILS[0] ? "mailto:" + USER_EMAILS[0] : "https://nikporras.github.io/nuestro-hogar/"),
   Deno.env.get("VAPID_PUBLIC_KEY")!,
   Deno.env.get("VAPID_PRIVATE_KEY")!,
 );
@@ -57,11 +72,6 @@ const DIGEST_HOURS: Record<string, number[]> = {
   "9am": [9],
   "6pm": [18],
   "both": [9, 18],
-};
-
-const EMAIL_TO_INDEX: Record<string, number> = {
-  "porras456@hotmail.com": 0,
-  "carolina.montecchi@gmail.com": 1,
 };
 
 function ymd(d: Date): string {
@@ -264,7 +274,7 @@ Deno.serve(async () => {
   }
 
   return new Response(
-    JSON.stringify({ reminders: reminderPushes, digests, redemptions: redPushes }),
+    JSON.stringify({ reminders: reminderPushes, digests, redemptions: redPushes, users_configured: USERS_CONFIGURED }),
     { headers: { "Content-Type": "application/json" } },
   );
 });
