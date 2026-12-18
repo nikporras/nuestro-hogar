@@ -285,7 +285,7 @@
   // ---------- constants ----------
   // Bump alongside sw.js's CACHE on every shipping change so the Settings
   // footer reflects the bundle the user is actually running.
-  var APP_VERSION = "v163";
+  var APP_VERSION = "v164";
   var PC = [ {c:"#2196F3",bg:"#e8f4fd"}, {c:"#E91E63",bg:"#fce4ec"} ]; // person colors
   var FC = { "Daily":"#FF6B35", "Weekly":"#4CAF50", "Biweekly":"#9C27B0", "Monthly":"#FF9800" };
   // Difficulty / effort: the weight used to split the workload fairly.
@@ -1009,6 +1009,7 @@
     // 2) backfill — every live parent occurrence gets a child at +N. The
     // child's assignee inherits from the PARENT occurrence so the pairing
     // stays coherent (same person washes and folds).
+    var staleCutoff = ymd(addDays(TODAY, -STALE_OCC_DAYS));
     children.forEach(function(c){
       var n = c.linkedAfter.days || 1;
       var parentIdStr = String(c.linkedAfter.taskId);
@@ -1021,7 +1022,14 @@
         var dStr = key.slice(dash + 1);
         var sp = dStr.split("-");
         var pd = new Date(+sp[0], (+sp[1])-1, +sp[2]);
-        var childKey = occKey(c.id, addDays(pd, n));
+        var childDate = addDays(pd, n);
+        // Never backfill a date pruneOldTombstones has already swept. A child
+        // that rolled forward (or was skipped) leaves a tombstone on its own
+        // date; once that is pruned the key looks empty, so the old parent
+        // re-created the child in the past and rollForwardOverdueLinked put a
+        // phantom card on today — every day, with no parent anywhere near it.
+        if(ymd(childDate) < staleCutoff) return;
+        var childKey = occKey(c.id, childDate);
         if(S.occurrences[childKey]) return;
         var who = (po.assignee === 0 || po.assignee === 1) ? po.assignee : fallback;
         S.occurrences[childKey] = { assignee: who, done: false, doneAt: null, pinned: true };
