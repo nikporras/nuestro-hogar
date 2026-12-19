@@ -1,6 +1,6 @@
 # Olympaws — Handoff for a new chat
 
-Read this first, then `index.html`. Current app version: **v164** (Edge Function updated separately, see §6).
+Read this first, then `index.html`. Current app version: **v165** (Edge Function updated separately, see §6).
 
 ## 1. What it is
 "Olympaws" (repo `nikporras/nuestro-hogar`) — a household chore PWA for **two people: Nico (index 0, user 1, Android) and Caro (index 1, user 2, iPhone)**. Their login emails are not kept in this repo: the Edge Function reads them from its secrets `USER_1_EMAIL` and `USER_2_EMAIL`. Served from **GitHub Pages off `main`**. Each phone sets "This phone is used by" in Settings (`S.deviceUser`).
@@ -33,6 +33,7 @@ Read this first, then `index.html`. Current app version: **v164** (Edge Function
 - **Stats**: Workload split (‹› per month, tasks + points), Month-by-month bars (oldest left → newest right, scrollable, tap month → "who did what" detail with points), badges per person.
 - **Sync = merge-on-receive** (`applyDoc(d, replace)`): occurrences union with `lm` last-modified stamps; redemptions/badges/maxStreaks/doneLog merged; since v159 chores/rewards/reminders also merge by id (higher `lm` wins; `touch()` stamps edits) minus a synced `deleted` log (`markDeleted(kind,id)`, kept 180 days) so deletions still propagate; balances/names stay last-writer-wins. `pushNow` reads the row, merges, then PATCHes with an `updated_at=eq.` guard and retries (last try unconditional). Before v159 a phone that hadn't pulled could push its older chore list and wipe a newly added task (that happened 2026-10-28: an orphan occurrence `1793198610131_2026-10-28` remains with no chore). v160: `mergeOccMap` drops a not-done occurrence older than 60 days (`STALE_OCC_DAYS`, same as the tombstone prune) when only one side has it; on 2026-10-29 a Windows Firefox with an August-era local copy resurrected 34 long-skipped cards as undone and halved both streaks (fixed on the server by re-tombstoning them; a backup table made for those repairs was deleted on 2026-12-14). v162: a never-synced browser (`freshDevice`: no `nh_chores` and no `nh_synced` in localStorage) adopts the server copy with `applyDoc(d, true)` on its first download instead of merging; before that, a fresh login on the PC (2026-11-29) merged the built-in default chores and resurrected deleted ids 2/6/8 (removed on the server and added to `deleted`). v163: every tombstone write must carry `lm` (holiday-end and linked-rollover paths didn't); an unstamped tombstone counts as lm -1 in `mergeOccMap` and loses to any stale undone copy (2026-12-05: Nov 7 Wash Clothes resurrected, broke Nico's streak; server lm-less tombstones were stamped once). `replace=true` only for snapshot/backup restore. `pullState` defers while a push is pending; `pushNow` captures the doc synchronously.
 - v164: `syncAfterChores` no longer backfills a linked child onto a date older than `STALE_OCC_DAYS`. Once `pruneOldTombstones` swept the skip left by a rolled-forward fold, the old done wash re-created that fold in the past and `rollForwardOverdueLinked` carried it to today, so "Fold the clothes" appeared with no wash on any day without a fold record (first seen 2026-12-13).
+- v165: Purr-farming fixed. `takePts`/`givePts` wrap every balance change in `toggleDone` and `setOccAssignee`; a refund that the clamp at 0 could not take is stored on the occurrence as `o.owed[person]` and withheld from that person's next credit on the same occurrence.
 - Other: past dates selectable when creating tasks; "📌 Extra day of a task"; Settings → "Restore full schedule"; weekly 4-slot local snapshots; full-state JSON backup (v2).
 - Notifications client: Settings shows ✅ only when truly armed (`pushArmed`); auto re-subscribes on open; "Daily task summary" selector Off/9 AM/6 PM/Both stored per phone and PATCHed as `digest` on the subscription row.
 
@@ -41,7 +42,6 @@ Sends (a) reminders to the assigned person, repeating per the reminder's `repeat
 - Open item to verify: Nico (Android) hadn't received the 9 AM digest — likely his subscription row lacked `tz`; re-opening the app re-subscribes with tz. Confirm Caro's spam stopped.
 
 ## 7. Known/deferred
-- Purr-farming: unmark→remark after spending can mint Purrs (refund clamped at 0). Not fixed (user didn't prioritise).
 - Cross-device clock skew in `lastSyncedAt` (client timestamps); future-dated completion credits Purrs before badge stats; `Date.now()` ids (theoretical collision).
 - Google Calendar: only one-off `.ics` export exists ("Send to calendar"); a subscribed feed via Edge Function was discussed, not built.
 - Ideas the user liked but not built: date-hashed daily bonus chore, streak multipliers, time-estimate tags, "catch-up" (least-completed) assignment mode.

@@ -285,7 +285,7 @@
   // ---------- constants ----------
   // Bump alongside sw.js's CACHE on every shipping change so the Settings
   // footer reflects the bundle the user is actually running.
-  var APP_VERSION = "v164";
+  var APP_VERSION = "v165";
   var PC = [ {c:"#2196F3",bg:"#e8f4fd"}, {c:"#E91E63",bg:"#fce4ec"} ]; // person colors
   var FC = { "Daily":"#FF6B35", "Weekly":"#4CAF50", "Biweekly":"#9C27B0", "Monthly":"#FF9800" };
   // Difficulty / effort: the weight used to split the workload fairly.
@@ -1614,6 +1614,29 @@
     }
     return S.occurrences[key];
   }
+  // Purr credit for one occurrence. A refund can't push a balance below 0, so
+  // when the Purrs were already spent the part that couldn't be taken back is
+  // remembered on the occurrence (o.owed[person]) and withheld from the next
+  // credit. Without it, unmark → remark after spending minted Purrs (v165).
+  function takePts(o, p, pts){
+    var have = S.balances[p]||0;
+    var taken = Math.min(have, pts);
+    S.balances[p] = have - taken;
+    if(pts - taken > 0){
+      if(!o.owed) o.owed = {};
+      o.owed[p] = (o.owed[p]||0) + (pts - taken);
+    }
+  }
+  function givePts(o, p, pts){
+    var owed = (o.owed && o.owed[p]) || 0;
+    var pay = Math.min(owed, pts);
+    if(pay > 0){
+      o.owed[p] -= pay;
+      if(!o.owed[p]) delete o.owed[p];
+      if(!Object.keys(o.owed).length) delete o.owed;
+    }
+    S.balances[p] = (S.balances[p]||0) + (pts - pay);
+  }
   function toggleDone(ch, date){
     var o = ensureOcc(ch, date);
     var pts = effortOf(ch);
@@ -1634,7 +1657,7 @@
       // never let a balance go negative even when the user has already spent past
       // earnings on rewards.
       if(o.assignee === 0 || o.assignee === 1){
-        S.balances[o.assignee] = Math.max(0, (S.balances[o.assignee]||0) - pts);
+        takePts(o, o.assignee, pts);
       }
       o.done = false; o.doneAt = null;
       // If this was a holiday "cover" card the partner had picked up, undoing it
@@ -1656,7 +1679,7 @@
       // about 'what I still have'. The occurrence stays for history.
       if(ch.kind === "oneTime"){ ch.archived = true; touch(ch); }
       if(o.assignee === 0 || o.assignee === 1){
-        S.balances[o.assignee] += pts;
+        givePts(o, o.assignee, pts);
         recordEvent("task_done", { chore: ch, date: date, assignee: o.assignee, doneAt: o.doneAt });
         checkRumMilestones(o.assignee);
       }
@@ -2493,11 +2516,11 @@
     if(o.done){
       var pts = effortOf(ch);
       if(prev === 0 || prev === 1){
-        S.balances[prev] = Math.max(0, (S.balances[prev]||0) - pts);
+        takePts(o, prev, pts);
         recordEvent("task_undone", { chore: ch, date: date, assignee: prev, doneAt: o.doneAt });
       }
       if(o.assignee === 0 || o.assignee === 1){
-        S.balances[o.assignee] = (S.balances[o.assignee]||0) + pts;
+        givePts(o, o.assignee, pts);
         recordEvent("task_done", { chore: ch, date: date, assignee: o.assignee, doneAt: o.doneAt });
         checkRumMilestones(o.assignee);
       }
