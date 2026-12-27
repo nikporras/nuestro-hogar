@@ -308,7 +308,7 @@
   // ---------- constants ----------
   // Bump alongside sw.js's CACHE on every shipping change so the Settings
   // footer reflects the bundle the user is actually running.
-  var APP_VERSION = "v172";
+  var APP_VERSION = "v173";
   var PC = [ {c:"#2196F3",bg:"#e8f4fd"}, {c:"#E91E63",bg:"#fce4ec"} ]; // person colors
   var FC = { "Daily":"#FF6B35", "Weekly":"#4CAF50", "Biweekly":"#9C27B0", "Monthly":"#FF9800" };
   // Difficulty / effort: the weight used to split the workload fairly.
@@ -3152,10 +3152,19 @@
     for(var i = 0; i < CAT_UNLOCKS.length; i++){ if(CAT_UNLOCKS[i].id === id) return i < n; }
     return false;
   }
-  function wearUnlocked(item){ return owned(item === "tee" || item === "trousers" ? "basics" : item); }
+  // v173 (Nico): clothes belong to ONE person. Each buys their own and dresses
+  // only themself; what they wear is synced so both phones show both people.
+  // (Cats and the room are unchanged: bought for both, arranged per phone.)
+  function wearUnlocked(item, p){ return owned(item === "tee" || item === "trousers" ? "basics" : item, p); }
+  function wearChoice(p, item){ var e = catRoomState().set["w2:"+p+":"+item]; return !(e && typeof e === "object" && e.v === false); }
+  function setWear(item, on){
+    var p = (S.deviceUser === 1) ? 1 : 0;
+    catRoomState().set["w2:"+p+":"+item] = { v:!!on, lm:Date.now() };
+    save(); render();
+  }
   function wearOn(p, item){
     if(catPreview && catPreview.id === item) return catPreview.tgt === "wear:"+p;
-    return wearUnlocked(item) && crGet("wear:"+p+":"+item, true) !== false;
+    return wearUnlocked(item, p) && wearChoice(p, item);
   }
   // v169 shop: extra cat and room items bought with Purrs. Whoever taps pays;
   // the item is then unlocked for both (S.catRoom.bought, synced).
@@ -3212,12 +3221,20 @@
     return true;
   }
   var SHOP_BY = {}; SHOP.forEach(function(x){ SHOP_BY[x.id] = x; });
-  function hasItem(id){ return SHOP_BY[id] ? !!catRoomState().bought2[id] : stepUnlocked(id); }
+  // p matters only for clothes; left out, it means the person using this phone.
+  function hasItem(id, p){
+    var it = SHOP_BY[id]; if(!it) return stepUnlocked(id);
+    var b = catRoomState().bought2;
+    if(it.kind !== "wear") return !!b[id];
+    if(p !== 0 && p !== 1) p = (S.deviceUser === 1) ? 1 : 0;
+    if(b[id+"@"+p]) return true;
+    return !!(b[id] && b[id].by === p);   // bought in v172, before clothes were per person
+  }
   // Try before you buy: one shop item shown in the room without owning it.
   // { id, tgt } where tgt is "wear:<person>", "neck:<cat>", "head:<cat>" or "room".
   // Never saved, never synced; cleared on cancel, on buying, or on leaving the tab.
   var catPreview = null;
-  function owned(id){ return hasItem(id) || !!(catPreview && catPreview.id === id); }
+  function owned(id, p){ return hasItem(id, p) || !!(catPreview && catPreview.id === id); }
   function buyItem(id){
     var it = SHOP_BY[id]; if(!it || hasItem(id)) return false;
     var p = (S.deviceUser === 0 || S.deviceUser === 1) ? S.deviceUser : 0;
@@ -3229,7 +3246,7 @@
     }
     if(bal < it.cost){ catNote = it.label + " costs " + it.cost + " Purrs. " + S.names[p] + " has " + bal + "."; render(); return false; }
     S.balances[p] = bal - it.cost;
-    catRoomState().bought2[id] = { by:p, at:new Date().toISOString() };
+    catRoomState().bought2[it.kind === "wear" ? id+"@"+p : id] = { by:p, at:new Date().toISOString() };
     catNote = it.label + " bought. It's in the wardrobe now.";
     save(); render();
     return true;
@@ -3804,7 +3821,7 @@
     // One tab per thing you can dress (v169 listed all eleven sections at once).
     if(catWardrobeOpen && !catArrange){
       var wd = h("div",{style:"margin-top:14px;padding-top:12px;border-top:2px solid var(--border);"});
-      var tabs = [["room","🏠 Room"], ["p"+me, S.names[me]], ["p"+(1-me), S.names[1-me]]].concat(CAT_IDS.map(function(k){ return [k, CAT_NAME[k]]; }));   // Room first: Nico could not find it at the end
+      var tabs = [["room","🏠 Room"], ["p"+me, S.names[me]]].concat(CAT_IDS.map(function(k){ return [k, CAT_NAME[k]]; }));   // Room first: Nico could not find it at the end
       if(!tabs.some(function(t){ return t[0] === catWardrobeTab; })) catWardrobeTab = tabs[0][0];
       var tabRow = h("div",{class:"wtabs", role:"tablist"});
       tabs.forEach(function(t){
@@ -3832,7 +3849,7 @@
         var p = +tab.slice(1), wearRow = h("div",{class:"wrow"});
         WEAR_ORDER.forEach(function(item){
           var on = wearOn(p, item);
-          wearRow.appendChild(itemChip(item === "tee" || item === "trousers" ? "basics" : item, WEAR_NAME[item], on, function(){ crSet("wear:"+p+":"+item, !on); }, "wear:"+p));
+          wearRow.appendChild(itemChip(item === "tee" || item === "trousers" ? "basics" : item, WEAR_NAME[item], on, function(){ setWear(item, !on); }, "wear:"+p));
         });
         wd.appendChild(wearRow);
       } else if(tab === "room"){
@@ -3878,9 +3895,9 @@
       }
       var left = CAT_UNLOCKS.length - Math.min(r.unlocked, CAT_UNLOCKS.length);
       wd.appendChild(h("div",{style:"font-size:11.5px;color:var(--muted);margin-top:12px;line-height:1.4;",
-        text: "Tap to put on or take off. A price means tap to try it; buying unlocks it for both of you."
+        text: (tab === "p0" || tab === "p1" ? "Tap to put on or take off. A price means tap to try it. Clothes you buy are yours only; " + S.names[1-me] + " sees what you wear." : "Tap to put on or take off. A price means tap to try it; buying unlocks it for both of you.")
               + (left > 0 ? " 🔒 opens with cat levels, next: "+CAT_UNLOCKS[r.unlocked].label+"." : "")
-              + " Your choices only show on this phone."}));
+              + (tab === "p0" || tab === "p1" ? "" : " Your choices here only show on this phone.")}));
       roomCard.appendChild(wd);
     }
     wrap.appendChild(roomCard);
