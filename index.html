@@ -259,6 +259,12 @@
   .wchip.on{border-color:var(--ink);background:var(--soft-accent);color:var(--soft-accent-text);box-shadow:var(--pop-sm);}
   .wchip.locked{opacity:.5;cursor:default;}
   .wchip.buy{border-style:dashed;color:var(--muted);}
+  .wchip{display:inline-flex;align-items:center;}
+  .cat-stick.on{position:sticky;top:50px;z-index:5;background:var(--surface);padding-bottom:8px;box-shadow:0 10px 10px -10px rgba(0,0,0,.35);}
+  .wtabs{display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:10px;margin-bottom:2px;scrollbar-width:none;}
+  .wtabs::-webkit-scrollbar{display:none;}
+  .wtab{flex:none;border:2px solid var(--border);border-radius:999px;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:700;padding:6px 13px;cursor:pointer;}
+  .wtab.on{background:var(--accent-text);border-color:var(--ink);color:var(--surface);}
   .swatch{width:30px;height:30px;border-radius:10px;border:2px solid var(--border);cursor:pointer;padding:0;font:inherit;font-size:12px;font-weight:700;color:var(--muted);background:var(--input-bg);}
   .swatch.on{border-color:var(--ink);box-shadow:var(--pop-sm);outline:2px solid var(--accent-text);outline-offset:1px;}
   .cat-cv.arranging{touch-action:none;cursor:grab;outline:2.5px dashed var(--accent-text);outline-offset:3px;}
@@ -303,7 +309,7 @@
   // ---------- constants ----------
   // Bump alongside sw.js's CACHE on every shipping change so the Settings
   // footer reflects the bundle the user is actually running.
-  var APP_VERSION = "v169";
+  var APP_VERSION = "v170";
   var PC = [ {c:"#2196F3",bg:"#e8f4fd"}, {c:"#E91E63",bg:"#fce4ec"} ]; // person colors
   var FC = { "Daily":"#FF6B35", "Weekly":"#4CAF50", "Biweekly":"#9C27B0", "Monthly":"#FF9800" };
   // Difficulty / effort: the weight used to split the workload fairly.
@@ -3445,18 +3451,23 @@
     WEAR_ORDER.forEach(function(k){ if(wearOn(p, k)){ var l = PX_WEAR[p][k]; pxOverlay(g, l.rows, l.pal, l.y); } });
     return g;
   }
+  // Cat accessories. "o" is the ink outline. Head things are drawn on a
+  // taller grid (CAT_PAD extra rows above the cat) so hats can be big enough
+  // to read; y is counted from the cat's own top row and may be negative.
+  var CAT_PAD = 6;
   var PX_NECK = {
-    collar:  { rows:PX_COLLAR, back:PX_COLLAR_BACK, pal:PX_ACC_PAL },
-    bow:     { rows:PX_BOW, back:null, pal:PX_ACC_PAL },
-    bandana: { rows:["...rrrrrrrrrr...","....rrwrrwrr....","......rrrr......"], back:["...rrrrrrrrrr..."], pal:{r:"#d94f3d",w:"#fff6ea"} }
+    collar:  { y:10, rows:PX_COLLAR, back:PX_COLLAR_BACK, pal:PX_ACC_PAL },
+    bow:     { y:10, rows:["...orro..orro...","...orrrddrrro...","...orro..orro..."], back:null, pal:PX_ACC_PAL },
+    bandana: { y:10, rows:["..orrrrrrrrrro..","...orrwrrwrro...","....orrrrrro....",".....orwrro.....","......orro......",".......oo......."],
+               back:["..orrrrrrrrrro..",".......rr......."], pal:{r:"#d94f3d",w:"#fff6ea"} }
   };
-  // Head things sit between the ears (rows 0-2).
   var PX_HEAD = {
-    flower:   { rows:["....p...........","...pyp..........","....p..........."], pal:{p:"#ff8fb1",y:"#f6c453"} },
-    partyhat: { rows:[".......ww.......","......pypp......",".....pppypp....."], pal:{p:"#5d6cf2",y:"#f6c453",w:"#fff6ea"} },
-    santa:    { rows:[".....rrrrw......",".....rrrrrr.....","....wwwwwwww...."], pal:{r:"#d94f3d",w:"#fff6ea"} },
-    crown:    { rows:[".....y.yy.y.....",".....yyyyyy.....",".....yryyry....."], pal:{y:"#f6c453",r:"#e0457b"} }
+    flower:   { y:-2, rows:["...oo...........","..oppo..........",".oppyppo........","..oppo..........","...oo..........."], pal:{p:"#ff8fb1",y:"#f6c453"} },
+    partyhat: { y:-6, rows:[".......yy.......",".......oo.......","......oppo......","......opyo......",".....oppppo.....",".....oyppyo.....","....oppppppo....","....oooooooo...."], pal:{p:"#5d6cf2",y:"#f6c453"} },
+    santa:    { y:-5, rows:["......ooo.......",".....orrro.oo...","....orrrrrowwo..","...orrrrrrowwo..","..orrrrrrrroo...","..owwwwwwwwwwo..","..oooooooooooo.."], pal:{r:"#d94f3d",w:"#fff6ea"} },
+    crown:    { y:-4, rows:["...o...oo...o...","..oyo.oyyo.oyo..","..oyyoyyyyoyyo..","..oyyyyyyyyyyo..","..oyryybbyyryo..","..oooooooooooo.."], pal:{y:"#f6c453",r:"#e0457b",b:"#5d6cf2"} }
   };
+  // Returns a grid CAT_PAD rows taller than the cat: paint it at (x, y - CAT_PAD).
   function pxCat(cat, pose, neck, head, ink){
     var pal = { o:ink }, k, rows; for(k in PX_CAT_PAL[cat]) pal[k] = PX_CAT_PAL[cat][k];
     if(pose === "very") rows = PX_BACK;
@@ -3464,12 +3475,27 @@
       if(pose === "upset" && n < 4) return PX_EARS_FLAT[n];
       if(row === "R5") return f[0]; if(row === "R6") return f[1]; if(row === "R7") return f[2];
       return row.replace("MM", f[3]); }); }
-    var g = pxGrid(rows, pal);
+    var blank = "................", padded = [];
+    for(var n = 0; n < CAT_PAD; n++) padded.push(blank);
+    var g = pxGrid(padded.concat(rows), pal);
+    function lay(item, itemRows, y){ var ip = { o:ink }, kk; for(kk in item.pal) ip[kk] = item.pal[kk]; pxOverlay(g, itemRows, ip, CAT_PAD + y); }
     var nk = PX_NECK[neck];
-    if(nk){ var nr = pose === "very" ? nk.back : nk.rows; if(nr) pxOverlay(g, nr, nk.pal, 10); }
+    if(nk){ var nr = pose === "very" ? nk.back : nk.rows; if(nr) lay(nk, nr, nk.y); }
     var hd = PX_HEAD[head];
-    if(hd) pxOverlay(g, hd.rows, hd.pal, pose === "upset" ? 1 : 0);   // flattened ears sit a row lower
+    if(hd) lay(hd, hd.rows, hd.y + (pose === "upset" ? 2 : 0));   // flattened ears sit lower
     return g;
+  }
+  // A small picture of one accessory for its wardrobe chip.
+  function pxIcon(item){
+    var rows = item.rows, lo = 99, hi = -1;
+    rows.forEach(function(row){ for(var c = 0; c < row.length; c++){ if(row[c] !== "."){ if(c < lo) lo = c; if(c > hi) hi = c; } } });
+    var w = hi - lo + 1, hh = rows.length, sc = 2;
+    var cv = h("canvas",{width:String(w*sc), height:String(hh*sc), "aria-hidden":"true", style:"width:"+(w*sc)+"px;height:"+(hh*sc)+"px;image-rendering:pixelated;margin-right:6px;vertical-align:middle;flex:none;"});
+    if(!cv.getContext) return cv;
+    var ctx = cv.getContext("2d"); if(!ctx) return cv;
+    var ip = { o: isDarkScheme() ? "#0b0914" : "#2b2350" }, k; for(k in item.pal) ip[k] = item.pal[k];
+    rows.forEach(function(row, r){ for(var c = lo; c <= hi; c++){ if(row[c] !== "."){ ctx.fillStyle = ip[row[c]] || "#f0f"; ctx.fillRect((c-lo)*sc, r*sc, sc, sc); } } });
+    return cv;
   }
   // Room items. zone "wall" = hangs anywhere on the wall; "floor" = stands with
   // its bottom edge on the floor; "flat" = lies wholly on the floor (the rug).
@@ -3557,17 +3583,19 @@
     [["rum",32],["atena",68],["thor",104]].forEach(function(pr){
       standing.push({ base:52+17, draw:function(){
         var pose = poseOf(calc.hearts[pr[0]]), yy = 52;
-        pxPaint(ctx, pxCat(pr[0], pose, neckOf(pr[0]), headOf(pr[0]), ink), pr[1], yy, null);
-        if(pose === "happy") pxDraw(ctx, PX_HEART, pr[1]+5, yy-8, PX_ITEM_PAL, ink);
-        else if(pose === "upset") pxDraw(ctx, PX_DOTS, pr[1]+5, yy-3, PX_ITEM_PAL, ink);
-        else pxDraw(ctx, PX_SCRIB, pr[1]+5, yy-5, PX_ITEM_PAL, ink);
+        var hd = PX_HEAD[headOf(pr[0])];
+        var up = hd ? Math.max(0, -hd.y - (pose === "upset" ? 2 : 0)) : 0;   // lift the mood mark above a hat
+        pxPaint(ctx, pxCat(pr[0], pose, neckOf(pr[0]), headOf(pr[0]), ink), pr[1], yy - CAT_PAD, null);
+        if(pose === "happy") pxDraw(ctx, PX_HEART, pr[1]+5, yy-8-up, PX_ITEM_PAL, ink);
+        else if(pose === "upset") pxDraw(ctx, PX_DOTS, pr[1]+5, yy-3-up, PX_ITEM_PAL, ink);
+        else pxDraw(ctx, PX_SCRIB, pr[1]+5, yy-5-up, PX_ITEM_PAL, ink);
       }});
     });
     standing.sort(function(a, b){ return a.base - b.base; });
     standing.forEach(function(o){ o.draw(); });
   }
   // ----- arranging: drag unlocked room items around (this phone only) -----
-  var catArrange = false, catWardrobeOpen = false, catDrag = null;
+  var catArrange = false, catWardrobeOpen = false, catDrag = null, catWardrobeTab = null;
   function cvPoint(cv, e){
     var r = cv.getBoundingClientRect();
     var cw = cv.clientWidth || r.width, chh = cv.clientHeight || r.height;
@@ -3632,12 +3660,16 @@
     }
     // (v167: the "days with nothing forgotten" household streak was shown here.
     // Nico asked to drop it — one streak, the personal one in the top chip.)
-    var roomCard = h("div",{class:"vs-card", style:"padding:12px;"}, cv);
+    // The picture (and a preview's Buy / Cancel) stays pinned to the top of the
+    // screen while the wardrobe is open, so you see each change without the
+    // page having to scroll. (v169 scrolled up on every tap; Nico hated it.)
+    var stick = h("div",{class:"cat-stick"+(catWardrobeOpen && !catArrange ? " on" : "")}, cv);
+    var roomCard = h("div",{class:"vs-card", style:"padding:12px;"}, stick);
     if(catPreview && SHOP_BY[catPreview.id] && !hasItem(catPreview.id)){
       var pv = SHOP_BY[catPreview.id], pt = catPreview.tgt.split(":");
       var pwho = pt[0] === "wear" ? " on " + S.names[+pt[1]] : (pt[0] === "neck" || pt[0] === "head") ? " on " + CAT_NAME[pt[1]] : " in the room";
-      roomCard.appendChild(h("div",{class:"cat-note", text:"Preview: " + pv.label + pwho + ". Not bought yet."}));
-      roomCard.appendChild(h("div",{class:"wrow", style:"margin-top:8px;"},
+      stick.appendChild(h("div",{class:"wrow", style:"margin-top:8px;align-items:center;"},
+        h("span",{style:"flex:1 1 100%;font-size:12px;font-weight:600;color:var(--muted);", text:"Trying " + pv.label + pwho + ". Not bought yet."}),
         h("button",{class:"wchip on", style:"flex:1;", onClick:function(){
             var pid = catPreview.id, ptgt = catPreview.tgt.split(":");
             if(!buyItem(pid)) return;                       // not enough Purrs or level: the note says why, preview stays
@@ -3646,77 +3678,86 @@
           }}, h("span",{text:"Buy · " + pv.cost}), h("img",{src:"./icons/purr.png", alt:"Purrs", style:"width:13px;height:13px;margin-left:4px;vertical-align:-2px;"})),
         h("button",{class:"wchip", style:"flex:1;", onClick:function(){ catPreview = null; catNote = ""; render(); }, text:"Cancel"})));
     } else if(catPreview){ catPreview = null; }
+    if(catNote && catWardrobeOpen) stick.appendChild(h("div",{class:"cat-note", text:catNote}));
     if(catArrange){
       roomCard.appendChild(h("div",{class:"cat-note", text:"Drag things with your finger: wall things on the wall, floor things on the floor. Only this phone sees your layout."}));
     }
     roomCard.appendChild(h("div",{class:"wrow", style:"margin-top:10px;"},
       h("button",{class:"wchip"+(catArrange?" on":""), style:"flex:1;", onClick:function(){ catArrange = !catArrange; catDrag = null; catPreview = null; render(); }, text: catArrange ? "✓ Done arranging" : "Arrange room"}),
       catArrange ? h("button",{class:"wchip", style:"flex:1;", onClick:function(){ if(confirm("Put everything back where it started?")) resetRoomLayout(); }, text:"Reset places"})
-                 : h("button",{class:"wchip"+(catWardrobeOpen?" on":""), style:"flex:1;", "aria-expanded":(catWardrobeOpen?"true":"false"), onClick:function(){ catWardrobeOpen = !catWardrobeOpen; render(); }, text:"Wardrobe "+(catWardrobeOpen?"▴":"▾")})
+                 : h("button",{class:"wchip"+(catWardrobeOpen?" on":""), style:"flex:1;", "aria-expanded":(catWardrobeOpen?"true":"false"), onClick:function(){ catWardrobeOpen = !catWardrobeOpen; if(!catWardrobeOpen) catPreview = null; render(); }, text:"Wardrobe "+(catWardrobeOpen?"▴":"▾")})
     ));
     if(bothOnHoliday()) roomCard.appendChild(h("div",{class:"cat-note", text:"Holiday mode: the cats are resting. Nothing is lost while you're both away."}));
-    if(catNote) roomCard.appendChild(h("div",{class:"cat-note", text:catNote}));
+    if(catNote && !catWardrobeOpen) roomCard.appendChild(h("div",{class:"cat-note", text:catNote}));
 
-    // ----- wardrobe: a dropdown right under the picture, closed by default -----
+    // ----- wardrobe: a dropdown right under the picture, closed by default.
+    // One tab per thing you can dress (v169 listed all eleven sections at once).
     if(catWardrobeOpen && !catArrange){
       var wd = h("div",{style:"margin-top:14px;padding-top:12px;border-top:2px solid var(--border);"});
-      // One chip: on/off if you have it, a price to buy it, or a lock if it comes with a level.
-      var itemChip = function(id, label, on, onPick, tgt){
-        if(hasItem(id)) return chipBtn(label, on, false, onPick);
-        var shop = SHOP_BY[id];
-        var showing = !!(catPreview && catPreview.id === id && catPreview.tgt === tgt);
-        if(shop) return h("button",{class:"wchip buy"+(showing?" on":""), onClick:function(){
-            catPreview = showing ? null : { id:id, tgt:tgt }; catNote = ""; render();
-            if(!showing) setTimeout(function(){ var c = document.querySelector(".cat-cv"); if(c && c.scrollIntoView) c.scrollIntoView({ block:"center" }); }, 0);
-          }}, h("span",{text:label+(shop.minLevel?" · L"+shop.minLevel:"")+" · "+shop.cost}), h("img",{src:"./icons/purr.png", alt:"Purrs", style:"width:13px;height:13px;margin-left:4px;vertical-align:-2px;"}));
-        return chipBtn(label, false, true, function(){});
+      var tabs = [["p"+me, S.names[me]], ["p"+(1-me), S.names[1-me]]].concat(CAT_IDS.map(function(k){ return [k, CAT_NAME[k]]; })).concat([["room","Room"]]);
+      if(!tabs.some(function(t){ return t[0] === catWardrobeTab; })) catWardrobeTab = tabs[0][0];
+      var tabRow = h("div",{class:"wtabs", role:"tablist"});
+      tabs.forEach(function(t){
+        tabRow.appendChild(h("button",{class:"wtab"+(catWardrobeTab === t[0] ? " on" : ""), role:"tab", "aria-selected":(catWardrobeTab === t[0] ? "true" : "false"),
+          onClick:function(){ catWardrobeTab = t[0]; catPreview = null; catNote = ""; render(); }, text:t[1]}));
+      });
+      wd.appendChild(tabRow);
+      // One chip: on/off if you have it, a price to try and buy it, or a lock if it comes with a level.
+      var itemChip = function(id, label, on, onPick, tgt, icon){
+        var b;
+        if(hasItem(id)) b = h("button",{class:"wchip"+(on?" on":""), onClick:onPick});
+        else {
+          var shop = SHOP_BY[id];
+          if(!shop) return chipBtn(label, false, true, function(){});
+          var showing = !!(catPreview && catPreview.id === id && catPreview.tgt === tgt);
+          b = h("button",{class:"wchip buy"+(showing?" on":""), onClick:function(){ catPreview = showing ? null : { id:id, tgt:tgt }; catNote = ""; render(); }});
+        }
+        if(icon) b.appendChild(pxIcon(icon));
+        b.appendChild(h("span",{text:label + (!hasItem(id) ? (SHOP_BY[id].minLevel ? " · L"+SHOP_BY[id].minLevel : "") + " · " + SHOP_BY[id].cost : "")}));
+        if(!hasItem(id)) b.appendChild(h("img",{src:"./icons/purr.png", alt:"Purrs", style:"width:13px;height:13px;margin-left:4px;vertical-align:-2px;"}));
+        return b;
       };
-      [me, 1 - me].forEach(function(p){
-        wd.appendChild(h("div",{class:"wlabel", text:S.names[p]+"'s clothes"}));
-        var wearRow = h("div",{class:"wrow"});
+      var tab = catWardrobeTab;
+      if(tab === "p0" || tab === "p1"){
+        var p = +tab.slice(1), wearRow = h("div",{class:"wrow"});
         WEAR_ORDER.forEach(function(item){
           var on = wearOn(p, item);
           wearRow.appendChild(itemChip(item === "tee" || item === "trousers" ? "basics" : item, WEAR_NAME[item], on, function(){ crSet("wear:"+p+":"+item, !on); }, "wear:"+p));
         });
         wd.appendChild(wearRow);
-      });
-      CAT_IDS.forEach(function(k){
-        var neck = neckOf(k), head = headOf(k);
-        wd.appendChild(h("div",{class:"wlabel", text:CAT_NAME[k]+": neck"}));
-        var nrow = h("div",{class:"wrow"});
-        nrow.appendChild(chipBtn("Nothing", neck === "none", false, function(){ crSet("neck:"+k, "none"); }));
+      } else if(tab === "room"){
+        var roomRow = h("div",{class:"wrow"});
+        ROOM_ORDER.forEach(function(item){
+          var on = roomOn(item);
+          roomRow.appendChild(itemChip(item, ROOM_ITEMS[item].label, on, function(){ crSet("room:"+item, !on); }, "room"));
+        });
+        wd.appendChild(roomRow);
+        [["wallc","Wall colour",WALL_COLORS],["floorc","Floor colour",FLOOR_COLORS]].forEach(function(cfg){
+          wd.appendChild(h("div",{class:"wlabel", text:cfg[1]}));
+          var cur = crGet(cfg[0]), crow = h("div",{class:"wrow"});
+          crow.appendChild(h("button",{class:"swatch auto"+(typeof cur !== "number" ? " on" : ""), title:"Default", "aria-label":cfg[1]+": default", onClick:function(){ delete wardrobeLocal[cfg[0]]; saveWardrobe(); render(); }, text:"A"}));
+          cfg[2].forEach(function(hex, n){
+            crow.appendChild(h("button",{class:"swatch"+(cur === n ? " on" : ""), style:"background:"+hex+";", "aria-label":cfg[1]+" "+(n+1), onClick:function(){ crSet(cfg[0], n); }}));
+          });
+          wd.appendChild(crow);
+        });
+      } else {
+        // A cat: everything it can wear in one row. Tapping what it already
+        // wears takes it off; neck and head things don't replace each other.
+        var k = tab, neck = neckOf(k), head = headOf(k), crow2 = h("div",{class:"wrow"});
         [["collar","Collar"],["bow","Bow"],["bandana","Bandana"]].forEach(function(a){
-          nrow.appendChild(itemChip(a[0], a[1], neck === a[0], function(){ crSet("neck:"+k, a[0]); }, "neck:"+k));
+          crow2.appendChild(itemChip(a[0], a[1], neck === a[0], function(){ crSet("neck:"+k, neck === a[0] ? "none" : a[0]); }, "neck:"+k, PX_NECK[a[0]]));
         });
-        wd.appendChild(nrow);
-        wd.appendChild(h("div",{class:"wlabel", text:CAT_NAME[k]+": head"}));
-        var hrow = h("div",{class:"wrow"});
-        hrow.appendChild(chipBtn("Nothing", head === "none", false, function(){ crSet("head:"+k, "none"); }));
         [["flower","Flower"],["partyhat","Party hat"],["santa","Santa hat"],["crown","Crown"]].forEach(function(a){
-          hrow.appendChild(itemChip(a[0], a[1], head === a[0], function(){ crSet("head:"+k, a[0]); }, "head:"+k));
+          crow2.appendChild(itemChip(a[0], a[1], head === a[0], function(){ crSet("head:"+k, head === a[0] ? "none" : a[0]); }, "head:"+k, PX_HEAD[a[0]]));
         });
-        wd.appendChild(hrow);
-      });
-      wd.appendChild(h("div",{class:"wlabel", text:"The room"}));
-      var roomRow = h("div",{class:"wrow"});
-      ROOM_ORDER.forEach(function(item){
-        var on = roomOn(item);
-        roomRow.appendChild(itemChip(item, ROOM_ITEMS[item].label, on, function(){ crSet("room:"+item, !on); }, "room"));
-      });
-      wd.appendChild(roomRow);
-      [["wallc","Wall colour",WALL_COLORS],["floorc","Floor colour",FLOOR_COLORS]].forEach(function(cfg){
-        wd.appendChild(h("div",{class:"wlabel", text:cfg[1]}));
-        var cur = crGet(cfg[0]), crow = h("div",{class:"wrow"});
-        crow.appendChild(h("button",{class:"swatch auto"+(typeof cur !== "number" ? " on" : ""), title:"Default", "aria-label":cfg[1]+": default", onClick:function(){ delete wardrobeLocal[cfg[0]]; saveWardrobe(); render(); }, text:"A"}));
-        cfg[2].forEach(function(hex, n){
-          crow.appendChild(h("button",{class:"swatch"+(cur === n ? " on" : ""), style:"background:"+hex+";", "aria-label":cfg[1]+" "+(n+1), onClick:function(){ crSet(cfg[0], n); }}));
-        });
-        wd.appendChild(crow);
-      });
+        wd.appendChild(crow2);
+      }
       var left = CAT_UNLOCKS.length - Math.min(r.unlocked, CAT_UNLOCKS.length);
       wd.appendChild(h("div",{style:"font-size:11.5px;color:var(--muted);margin-top:12px;line-height:1.4;",
-        text: (left > 0 ? "🔒 opens with cat levels (2, 4, 6, 8, 10, then every 5). Next: "+CAT_UNLOCKS[r.unlocked].label+". " : "")
-              + "Tap an item with a price to try it on first; buying it costs Purrs: whoever buys pays and both of you get it. What you put on or move only shows on this phone."}));
+        text: "Tap to put on or take off. A price means tap to try it; buying unlocks it for both of you."
+              + (left > 0 ? " 🔒 opens with cat levels, next: "+CAT_UNLOCKS[r.unlocked].label+"." : "")
+              + " Your choices only show on this phone."}));
       roomCard.appendChild(wd);
     }
     wrap.appendChild(roomCard);
