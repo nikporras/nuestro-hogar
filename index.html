@@ -308,7 +308,7 @@
   // ---------- constants ----------
   // Bump alongside sw.js's CACHE on every shipping change so the Settings
   // footer reflects the bundle the user is actually running.
-  var APP_VERSION = "v173";
+  var APP_VERSION = "v174";
   var PC = [ {c:"#2196F3",bg:"#e8f4fd"}, {c:"#E91E63",bg:"#fce4ec"} ]; // person colors
   var FC = { "Daily":"#FF6B35", "Weekly":"#4CAF50", "Biweekly":"#9C27B0", "Monthly":"#FF9800" };
   // Difficulty / effort: the weight used to split the workload fairly.
@@ -469,6 +469,9 @@
     reminders: load("nh_reminders", []),
     occurrences: load("nh_occurrences", {}),
     balances: load("nh_balances", [0,0]),
+    purrs: load("nh_purrs", null),            // the mergeable Purr ledger (v174), see purrSync
+    purrSeen: load("nh_purrSeen", null),      // balances the ledger has already accounted for (this phone only)
+    purrSynced: load("nh_purrSynced", null),  // balances in the cloud copy we last read or wrote (this phone only)
     rewards: load("nh_rewards", []),
     // Ids of deleted chores/rewards/reminders → when ("chore:123": ms). Synced,
     // so a merge can tell "the other phone deleted this" from "the other phone
@@ -568,7 +571,10 @@
   if(migrateBiweeklyAfterCompletion()) save();
 
   function load(k,def){ try{ var v=localStorage.getItem(k); return v?JSON.parse(v):def; }catch(e){ return def; } }
-  function saveLocal(){ catCalcCache = null; try{
+  function saveLocal(){ catCalcCache = null; purrCapture(); try{
+    localStorage.setItem("nh_purrs",JSON.stringify(S.purrs||null));
+    localStorage.setItem("nh_purrSeen",JSON.stringify(S.purrSeen||null));
+    localStorage.setItem("nh_purrSynced",JSON.stringify(S.purrSynced||null));
     localStorage.setItem("nh_catRoom",JSON.stringify(S.catRoom||{}));
     localStorage.setItem("nh_treats",JSON.stringify(S.treats||{}));
     localStorage.setItem("nh_chores",JSON.stringify(S.chores));
@@ -1364,7 +1370,88 @@
     return refreshInFlight;
   }
 
-  function stateDoc(){ return { v:3, names:S.names, chores:S.chores, doneLog:S.doneLog, reminders:S.reminders, occurrences:S.occurrences, balances:S.balances, rewards:S.rewards, redemptions:S.redemptions, catRoom:S.catRoom||{}, treats:S.treats||{}, badges:S.badges, maxStreaks:S.maxStreaks, badgeBaselineDate:S.badgeBaselineDate, badgeBaselineAt:S.badgeBaselineAt, badgeBaselineBalances:S.badgeBaselineBalances, scheduleClearedAt:S.scheduleClearedAt, holidayMode:bothOnHoliday(), holiday:(Array.isArray(S.holiday)?S.holiday:[false,false]), lastBalanceMonth:S.lastBalanceMonth, rumMilestonesHit:S.rumMilestonesHit, biweeklyModeMigrated:!!S.biweeklyModeMigrated, deleted:S.deleted||{} }; }
+  // ---------- Purr ledger (v174) ----------
+  // Before v174 the two balances were synced as plain numbers, last writer
+  // wins: a Purr change made on one phone was lost whenever the other phone
+  // had written anything in between. Now the cloud copy carries a ledger:
+  //   purrs = { id, t, base:[n,n], dev:{ <phone id>: { a:[n,n], s:[n,n] } } }
+  // Each phone only ever raises ITS OWN "added" (a) and "taken away" (s) totals
+  // per person, so two copies merge by taking the higher number of each and
+  // nothing is overwritten. balance = base + sum(a) - sum(s).
+  // The rest of the app still just changes S.balances; purrCapture() turns the
+  // difference since it last looked into this phone's totals.
+  // doc.balances is still written, so a phone on an older version keeps working;
+  // what such a phone changes is taken in as a difference (see purrSync).
+  function purrDevId(){
+    var id = null;
+    try{ id = localStorage.getItem("nh_devId"); if(!id){ id = "d" + Date.now().toString(36) + Math.random().toString(36).slice(2,8); localStorage.setItem("nh_devId", id); } }catch(e){}
+    return id || "d0";
+  }
+  function purrNewId(){ return "L" + Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
+  function purrNum(v){ v = +v; return isFinite(v) ? v : 0; }
+  function purrPair(x){ return (Array.isArray(x) && x.length === 2) ? [Math.max(0, purrNum(x[0])), Math.max(0, purrNum(x[1]))] : [0,0]; }
+  function purrValid(l){ return !!(l && typeof l === "object" && typeof l.id === "string" && Array.isArray(l.base) && l.base.length === 2 && l.dev && typeof l.dev === "object"); }
+  function purrMine(l){ var id = purrDevId(), d = l.dev[id]; if(!d || typeof d !== "object") d = l.dev[id] = {}; d.a = purrPair(d.a); d.s = purrPair(d.s); return d; }
+  function purrTotal(l){
+    var out = [purrNum(l.base[0]), purrNum(l.base[1])];
+    Object.keys(l.dev).forEach(function(k){ var d = l.dev[k] || {}, a = purrPair(d.a), t = purrPair(d.s); out[0] += a[0] - t[0]; out[1] += a[1] - t[1]; });
+    return out;
+  }
+  function purrMergeDev(x, y){
+    var out = {};
+    [x || {}, y || {}].forEach(function(m){ Object.keys(m).forEach(function(k){
+      var d = m[k]; if(!d || typeof d !== "object") return;
+      var o = out[k] || (out[k] = { a:[0,0], s:[0,0] }), a = purrPair(d.a), t = purrPair(d.s);
+      o.a = [Math.max(o.a[0], a[0]), Math.max(o.a[1], a[1])];
+      o.s = [Math.max(o.s[0], t[0]), Math.max(o.s[1], t[1])];
+    }); });
+    return out;
+  }
+  function purrBal(){ return [purrNum(S.balances && S.balances[0]), purrNum(S.balances && S.balances[1])]; }
+  function purrAdd(l, p, diff){ var m = purrMine(l); if(diff > 0) m.a[p] += diff; else if(diff < 0) m.s[p] += -diff; }
+  // Local changes since the last look go into this phone's totals.
+  function purrCapture(){
+    if(!Array.isArray(S.balances) || S.balances.length !== 2) return;
+    var now = purrBal(), seen = S.purrSeen;
+    if(purrValid(S.purrs) && Array.isArray(seen) && seen.length === 2){
+      purrAdd(S.purrs, 0, now[0] - purrNum(seen[0]));
+      purrAdd(S.purrs, 1, now[1] - purrNum(seen[1]));
+    }
+    S.purrSeen = now;
+  }
+  // Start a new ledger from the balances as they are (first run, or a restore).
+  function purrRebase(){ S.purrs = { id:purrNewId(), t:Date.now(), base:purrBal(), dev:{} }; S.purrSeen = purrBal(); }
+  // Called inside applyDoc, after the old "take the remote balances" line and
+  // after purrCapture() has banked this phone's own changes. Returns true when
+  // the result should be pushed back.
+  function purrSync(d, replace){
+    var r = d && d.purrs, l = S.purrs, changed = false;
+    var remoteBal = (d && Array.isArray(d.balances) && d.balances.length === 2) ? [purrNum(d.balances[0]), purrNum(d.balances[1])] : null;
+    if(purrValid(r)){
+      if(replace || !purrValid(l)) S.purrs = { id:r.id, t:purrNum(r.t), base:[purrNum(r.base[0]), purrNum(r.base[1])], dev:purrMergeDev(r.dev, null) };
+      else if(l.id === r.id) l.dev = purrMergeDev(l.dev, r.dev);
+      else if(purrNum(r.t) > purrNum(l.t) || (purrNum(r.t) === purrNum(l.t) && r.id > l.id))
+        S.purrs = { id:r.id, t:purrNum(r.t), base:[purrNum(r.base[0]), purrNum(r.base[1])], dev:purrMergeDev(r.dev, null) };   // a newer ledger (restore) replaces ours
+      else changed = true;                                                                                                   // ours is the newer one: push it
+    } else if(replace || !purrValid(l)){
+      purrRebase(); changed = true;        // nobody has a ledger yet: start one from the balances just adopted
+    } else {
+      // The cloud copy was written by a phone on an older version. Take in what
+      // it changed since the copy we last read or wrote.
+      var syn = S.purrSynced;
+      if(remoteBal && Array.isArray(syn) && syn.length === 2){
+        purrAdd(l, 0, remoteBal[0] - purrNum(syn[0]));
+        purrAdd(l, 1, remoteBal[1] - purrNum(syn[1]));
+      }
+      changed = true;
+    }
+    S.balances = purrTotal(S.purrs);
+    S.purrSeen = purrBal();
+    S.purrSynced = remoteBal || purrBal();
+    return changed;
+  }
+
+  function stateDoc(){ purrCapture(); return { v:3, purrs:(purrValid(S.purrs) ? S.purrs : undefined), names:S.names, chores:S.chores, doneLog:S.doneLog, reminders:S.reminders, occurrences:S.occurrences, balances:S.balances, rewards:S.rewards, redemptions:S.redemptions, catRoom:S.catRoom||{}, treats:S.treats||{}, badges:S.badges, maxStreaks:S.maxStreaks, badgeBaselineDate:S.badgeBaselineDate, badgeBaselineAt:S.badgeBaselineAt, badgeBaselineBalances:S.badgeBaselineBalances, scheduleClearedAt:S.scheduleClearedAt, holidayMode:bothOnHoliday(), holiday:(Array.isArray(S.holiday)?S.holiday:[false,false]), lastBalanceMonth:S.lastBalanceMonth, rumMilestonesHit:S.rumMilestonesHit, biweeklyModeMigrated:!!S.biweeklyModeMigrated, deleted:S.deleted||{} }; }
   // ---------- merge-on-receive helpers ----------
   // The sync doc is last-writer-wins as a whole, which drops a record one phone
   // changed if the other's doc didn't have it. For the collections where a
@@ -1460,6 +1547,7 @@
   // the union-safe collections so a concurrent pull can't drop a local edit.
   function applyDoc(d, replace){
     if(!d||typeof d!=="object") return;
+    purrCapture();   // bank this phone's own Purr changes before the remote copy is read
     if(!replace) S.deleted = mergeDeleted(S.deleted, d.deleted);
     else S.deleted = mergeDeleted({}, d.deleted);
     if(Array.isArray(d.chores)) S.chores = replace ? d.chores : mergeList(S.chores, d.chores, "chore", S.deleted);
@@ -1468,6 +1556,7 @@
     if(Array.isArray(d.reminders)) S.reminders = replace ? d.reminders : mergeList(S.reminders, d.reminders, "reminder", S.deleted);
     if(d.occurrences&&typeof d.occurrences==="object") S.occurrences = replace ? d.occurrences : mergeOccMap(S.occurrences, d.occurrences);
     if(Array.isArray(d.balances)&&d.balances.length===2) S.balances=d.balances;
+    var purrsDirty = purrSync(d, replace);
     if(Array.isArray(d.rewards)) S.rewards = replace ? d.rewards : mergeList(S.rewards, d.rewards, "reward", S.deleted);
     if(Array.isArray(d.redemptions)) S.redemptions = replace ? d.redemptions : mergeById(S.redemptions, d.redemptions);
     // Cat room: a phone still on v165 pushes a doc without these two fields —
@@ -1522,7 +1611,7 @@
     // Also push back when this phone had tasks/rewards/reminders the remote
     // was missing (e.g. it was overwritten by a phone that hadn't pulled yet).
     var listsDiffer = !replace && (idSig(S.chores)!==idSig(d.chores) || idSig(S.rewards)!==idSig(d.rewards) || idSig(S.reminders)!==idSig(d.reminders));
-    if(badgesDirty || biweeklyConverted || listsDiffer || (newlyUnlocked && newlyUnlocked.length)){
+    if(badgesDirty || biweeklyConverted || listsDiffer || purrsDirty || (newlyUnlocked && newlyUnlocked.length)){
       saveLocal();
       if(!mergingForPush) pushState();
     }
@@ -1586,7 +1675,12 @@
           return fetch(url, { method:"PATCH", headers:hh, body:JSON.stringify({ data:doc, updated_at:now, updated_by:myEmail() }) })
             .then(function(r){ return r.ok ? r.json() : null; })
             .then(function(res){
-              if(Array.isArray(res) && res.length){ lastSyncedAt = Date.parse(now); return; }
+              if(Array.isArray(res) && res.length){
+                lastSyncedAt = Date.parse(now);
+                S.purrSynced = [purrNum(doc.balances[0]), purrNum(doc.balances[1])];
+                try{ localStorage.setItem("nh_purrSynced", JSON.stringify(S.purrSynced)); }catch(e){}
+                return;
+              }
               // Someone wrote between our read and write — merge again and retry.
               if(Array.isArray(res) && attempt < 3) pushNow(attempt + 1);
             });
@@ -5316,6 +5410,7 @@
         // v2 backup: restore the whole state (adopts occurrences, balances,
         // badges, streaks, reminders, holiday, etc.) via the same path as sync.
         applyDoc(full, true); // replace, don't merge
+        purrRebase();         // a restore starts a new Purr ledger so the restored balances stick
       } else {
         // v1 legacy backup: only the four old fields were saved.
         S.chores   = data.chores;
@@ -5391,6 +5486,7 @@
   function restoreFromSnapshot(snap){
     if(!snap || !snap.data) return false;
     applyDoc(snap.data, true); // replace, don't merge — a restore should overwrite
+    purrRebase();              // and starts a new Purr ledger so the restored balances stick
     // Do NOT reset lastSyncedAt to 0 — that makes the very next pull see the
     // (pre-restore) cloud doc as "newer" and clobber the restore. Leave it as
     // the current cloud time and push the restored state immediately so it wins.
