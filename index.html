@@ -299,7 +299,7 @@
   // ---------- constants ----------
   // Bump alongside sw.js's CACHE on every shipping change so the Settings
   // footer reflects the bundle the user is actually running.
-  var APP_VERSION = "v166";
+  var APP_VERSION = "v167";
   var PC = [ {c:"#2196F3",bg:"#e8f4fd"}, {c:"#E91E63",bg:"#fce4ec"} ]; // person colors
   var FC = { "Daily":"#FF6B35", "Weekly":"#4CAF50", "Biweekly":"#9C27B0", "Monthly":"#FF9800" };
   // Difficulty / effort: the weight used to split the workload fairly.
@@ -3027,13 +3027,12 @@
   // CALCULATED from the occurrence history on every render — nothing about
   // mood is stored. Stored + synced: S.catRoom { unlocked, set, totals, all3 }
   // and S.treats { "<cat>_<ymd>": { by:[n0,n1] } }.
-  // Rules (agreed 19 + 27 Dec 2026):
-  //  - a day late −1 · moved −1 · skipped −½ · forgotten (2 days with no tick,
-  //    move or skip) −2 in total for its cat and −½ for the other two
-  //  - a Daily task counts half, for mood and for XP
-  //  - +1 heart a day; a cat with a forgotten task still open doesn't recover
-  //  - treat: 5 Purrs = +1 heart, 2 per cat per day, max 3 hearts while that
-  //    cat has a forgotten task open
+  // Rules (agreed 19 + 27 Dec 2026, softened by Nico on 27 Dec for v167):
+  //  - a card left unticked past its day −1, and −1 more after a second day;
+  //    ticking it (a tick = done on the card's date) takes that back
+  //  - skipped −½ · moved after its day −½ · moved on or before its day: free
+  //  - only the task's own cat is affected; a Daily task counts half
+  //  - +1 heart a day, always · treat: 5 Purrs = +1 heart, 2 per cat per day
   //  - XP = the task's effort; half while the cat is at 2 hearts or fewer
   // ====================================================================
   var CAT_IDS = ["rum","atena","thor"];
@@ -3044,7 +3043,6 @@
   var CAT_SIM_DAYS = 30;     // how far back mood is replayed
   var CAT_OPEN_DAYS = 14;    // a forgotten task stops counting as "open" after this (same window as rollovers)
   var TREAT_COST = 5, TREATS_PER_DAY = 2;
-  var STREAK_MILESTONES = [7, 14, 30, 60, 100];
   // Starter pack, in unlock order. One step opens each time any cat reaches
   // an unlock level (2, 4, 6, 8, 10, then every 5). Shared, kept for good.
   var CAT_UNLOCKS = [
@@ -3154,10 +3152,8 @@
     for(i = CAT_SIM_DAYS; i >= 0; i--) days.push(ymd(addDays(TODAY, -i)));
     days.forEach(function(d, n){ idx[d] = n; });
     var ev = days.map(function(){ return []; });
-    var openSpans = { rum:[], atena:[], thor:[] };   // [fromDay, toDay] with no recovery
-    var openNow = { rum:[], atena:[], thor:[] };     // names of forgotten tasks still open today
+    var openNow = { rum:[], atena:[], thor:[] };     // names of tasks two or more days overdue and still open
     var xpItems = [];
-    var lastBad = null, earliest = null;
     Object.keys(S.occurrences || {}).forEach(function(key){
       var o = S.occurrences[key]; if(!o) return;
       var dash = key.indexOf("_"); if(dash < 0) return;
@@ -3172,13 +3168,19 @@
         // the ones the scheduler writes) say nothing about mood.
         if(o.why !== "skip" && o.why !== "move") return;
         resolved = (typeof o.lm === "number") ? ymd(new Date(o.lm)) : dStr;
-        if(idx[resolved] != null) ev[idx[resolved]].push({ kind:o.why, cats:cats, amt:(o.why === "move" ? 1 : 0.5) * w, name:c.name });
+        // v167: moving a card on or before its own day is free (that is just
+        // planning); moving it once its day has passed costs ½, like a skip.
+        // Either way the move/skip replaces whatever lateness the card had.
+        if(!(o.why === "move" && resolved <= dStr) && idx[resolved] != null) ev[idx[resolved]].push({ kind:o.why, cats:cats, amt:0.5 * w, name:c.name });
+        return;
       } else {
         if(o.cover != null) return;            // optional holiday cover card — never counts against anyone
         if(dStr > todayStr) return;
-        if(!earliest || dStr < earliest) earliest = dStr;
         if(o.done){
-          resolved = dayOfIso(o.doneAt) || dStr;
+          // A tick on a card means "done on that card's date", whenever the tick
+          // itself happens (v167). Doing it on another day is recorded by moving
+          // the card first, and the move is what costs.
+          resolved = dStr;
           if(dStr >= CAT_XP_SINCE) xpItems.push({ cats:cats, pts:effortOf(c) * w, day:resolved });
         }
       }
@@ -3192,39 +3194,22 @@
       if(idx[d1] != null) ev[idx[d1]].push({ kind:"late", cats:cats, amt:1 * w, name:c.name });
       if(resolved && resolved <= d1) return;    // done the day after — late, not forgotten
       if(d2 > todayStr) return;
-      // Forgotten: a second day went by with nothing done about it.
+      // A second day went by with nothing done about it.
       var expire = ymd(addDays(date, CAT_OPEN_DAYS));
-      var end = resolved || (expire < todayStr ? expire : todayStr);
-      if(idx[d2] != null) ev[idx[d2]].push({ kind:"forgot", cats:cats, amt:1 * w, others:0.5 * w, name:c.name });
-      cats.forEach(function(k){ openSpans[k].push([d2, end, !!resolved]); });
+      if(idx[d2] != null) ev[idx[d2]].push({ kind:"forgot", cats:cats, amt:1 * w, name:c.name });
       if(!resolved && expire >= todayStr) cats.forEach(function(k){ openNow[k].push(c.name); });
-      if(!lastBad || end > lastBad) lastBad = end;
     });
-    function openOn(cat, dayStr){
-      var sp = openSpans[cat];
-      for(var n = 0; n < sp.length; n++){ if(sp[n][0] <= dayStr && dayStr <= sp[n][1]) return true; }
-      return false;
-    }
-    // Treats stay capped at 3 only until the task is dealt with; recovery
-    // waits one day longer (the day it is ticked still counts as a bad day).
-    function cappedOn(cat, dayStr){
-      var sp = openSpans[cat];
-      for(var n = 0; n < sp.length; n++){ if(sp[n][0] <= dayStr && (sp[n][2] ? dayStr < sp[n][1] : dayStr <= sp[n][1])) return true; }
-      return false;
-    }
     var hearts = { rum:5, atena:5, thor:5 }, hist = [], events = [];
     days.forEach(function(dayStr, n){
-      CAT_IDS.forEach(function(k){ if(n > 0 && !openOn(k, dayStr)) hearts[k] = Math.min(5, hearts[k] + 1); });
+      CAT_IDS.forEach(function(k){ if(n > 0) hearts[k] = Math.min(5, hearts[k] + 1); });
       ev[n].forEach(function(e){
         var loss = {};
         e.cats.forEach(function(k){ loss[k] = e.amt; });
-        if(e.kind === "forgot") CAT_IDS.forEach(function(k){ if(e.cats.indexOf(k) < 0) loss[k] = e.others; });
         Object.keys(loss).forEach(function(k){ hearts[k] = Math.max(0, hearts[k] - loss[k]); });
         events.push({ day:dayStr, kind:e.kind, name:e.name, loss:loss });
       });
       CAT_IDS.forEach(function(k){
-        var cap = cappedOn(k, dayStr) ? 3 : 5, t = treatsOn(k, dayStr);
-        for(var j = 0; j < t; j++){ if(hearts[k] < cap) hearts[k] = Math.min(cap, hearts[k] + 1); }
+        hearts[k] = Math.min(5, hearts[k] + treatsOn(k, dayStr));
         hearts[k] = Math.round(hearts[k] * 2) / 2;
       });
       hist.push({ rum:hearts.rum, atena:hearts.atena, thor:hearts.thor });
@@ -3244,15 +3229,11 @@
       levels[k] = { level:lv, into: total - (lv - 1) * cost, cost:cost, xp:total };
       steps += unlockSteps(lv);
     });
-    // Streak: days in a row with nothing forgotten.
-    var from = lastBad || earliest || todayStr;
-    if(!lastBad && from < CAT_XP_SINCE) from = CAT_XP_SINCE;
-    var streak = Math.max(0, daysBetween(parseYmd(from), TODAY));
     var open = {};
     CAT_IDS.forEach(function(k){ open[k] = openNow[k].length > 0; });
     var weekAgo = ymd(addDays(TODAY, -6));
     catCalcCache = {
-      hearts:hearts, open:open, openNow:openNow, levels:levels, steps:steps, streak:streak,
+      hearts:hearts, open:open, openNow:openNow, levels:levels, steps:steps,
       events: events.filter(function(e){ return e.day >= weekAgo; }).reverse()
     };
     return catCalcCache;
@@ -3280,10 +3261,10 @@
   }
 
   function lossText(e){
-    var what = e.kind === "move"   ? "You moved '" + e.name + "'. The babies are upset."
+    var what = e.kind === "move"   ? "You moved '" + e.name + "' after its day."
              : e.kind === "skip"   ? "You skipped '" + e.name + "'."
-             : e.kind === "forgot" ? "'" + e.name + "' was forgotten for two days."
-             :                       "'" + e.name + "' wasn't done on its day.";
+             : e.kind === "forgot" ? "'" + e.name + "' has gone two days without a tick."
+             :                       "'" + e.name + "' wasn't ticked on its day.";
     var parts = CAT_IDS.filter(function(k){ return e.loss[k]; }).map(function(k){ return CAT_NAME[k] + " −" + fmtHalf(e.loss[k]); });
     return what + " " + parts.join(", ") + ".";
   }
@@ -3312,11 +3293,10 @@
     var p = (S.deviceUser === 0 || S.deviceUser === 1) ? S.deviceUser : 0;
     var r = catRoomState(), calc = catRoomCalc();
     var dayStr = ymd(TODAY), key = cat + "_" + dayStr;
-    var cap = calc.open[cat] ? 3 : 5;
+    var cap = 5;
     if(treatsOn(cat, dayStr) >= TREATS_PER_DAY){ catNote = CAT_NAME[cat] + " already had " + TREATS_PER_DAY + " treats today."; render(); return; }
     if(calc.hearts[cat] >= cap){
-      catNote = cap === 5 ? CAT_NAME[cat] + " is already at 5 hearts. No Purrs spent."
-                          : CAT_NAME[cat] + " won't go past 3 hearts until '" + calc.openNow[cat][0] + "' is ticked or skipped.";
+      catNote = CAT_NAME[cat] + " is already at 5 hearts. No Purrs spent.";
       render(); return;
     }
     if((S.balances[p]||0) < TREAT_COST){ catNote = "A treat costs " + TREAT_COST + " Purrs. " + S.names[p] + " has " + (S.balances[p]||0) + "."; render(); return; }
@@ -3447,15 +3427,9 @@
     var cv = h("canvas",{class:"cat-cv", width:"152", height:"84", role:"img",
       "aria-label":"The cat room: "+CAT_IDS.map(function(k){ return CAT_NAME[k]+" is "+moodWord(calc.hearts[k]).toLowerCase(); }).join(", ")});
     paintCatRoom(cv, calc);
-    var nextMs = STREAK_MILESTONES.filter(function(m){ return m > calc.streak; })[0];
-    var roomCard = h("div",{class:"vs-card", style:"padding:12px;"},
-      cv,
-      h("div",{style:"display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;"},
-        h("img",{src:"./icons/streak.png", alt:"", style:"width:20px;height:20px;"}),
-        h("div",{style:"font-weight:700;font-size:14px;", text: calc.streak + (calc.streak === 1 ? " day" : " days") + " with nothing forgotten"}),
-        h("div",{style:"font-size:12px;color:var(--muted);margin-left:auto;", text: nextMs ? "Next: "+nextMs+" days" : "Past every milestone"})
-      )
-    );
+    // (v167: the "days with nothing forgotten" household streak was shown here.
+    // Nico asked to drop it — one streak, the personal one in the top chip.)
+    var roomCard = h("div",{class:"vs-card", style:"padding:12px;"}, cv);
     if(bothOnHoliday()) roomCard.appendChild(h("div",{class:"cat-note", text:"Holiday mode: the cats are resting. Nothing is lost while you're both away."}));
     if(catNote) roomCard.appendChild(h("div",{class:"cat-note", text:catNote}));
     wrap.appendChild(roomCard);
@@ -3482,7 +3456,7 @@
       ));
       card.appendChild(h("div",{class:"vs-bar"}, h("div",{class:"vs-fill", style:"width:"+Math.round(lv.into / lv.cost * 100)+"%;background:linear-gradient(135deg,var(--accent1),var(--accent2));"})));
       if(calc.open[k]){
-        card.appendChild(h("div",{class:"cat-note", text:"Forgotten: "+calc.openNow[k].join(", ")+". "+CAT_NAME[k]+" won't recover, or go past 3 hearts with treats, until it's ticked or skipped."}));
+        card.appendChild(h("div",{class:"cat-note", text:"Still waiting: "+calc.openNow[k].join(", ")+". Tick it on its day if you did it, move it, or skip it."}));
       }
       card.appendChild(h("div",{style:"display:flex;align-items:center;gap:10px;margin-top:12px;"},
         h("button",{class:"btn primary", style:"flex:none;width:auto;padding:8px 14px;font-size:13.5px;display:flex;align-items:center;gap:6px;",
@@ -3561,9 +3535,11 @@
     wrap.appendChild(h("div",{class:"section-title", text:"How it works"}));
     var rules = h("div",{class:"vs-card", style:"font-size:12.5px;line-height:1.55;"});
     [ "Every task belongs to a cat. Do it on its day and that cat earns XP.",
-      "A day late: −1 heart. Moved: −1. Skipped: −½. Forgotten for two days: −2, and −½ for the other two.",
+      "Left unticked past its day: −1 heart, and −1 more if a second day goes by. Skipped: −½.",
+      "Moving a task on or before its day is free. Moving it after its day costs −½.",
+      "A tick counts as done on the card's own date, even if you tick it later, and takes back what that card cost.",
       "A Daily task counts half, for hearts and for XP.",
-      "Cats get 1 heart back each day. A cat with a forgotten task waits until it's ticked or skipped.",
+      "Cats get 1 heart back each day, and a treat gives 1 more.",
       "A cat at 2 hearts or fewer earns half XP. XP is never lost, and the cats never leave."
     ].forEach(function(t){ rules.appendChild(h("div",{style:"padding:3px 0;", text:"• "+t})); });
     wrap.appendChild(rules);
