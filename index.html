@@ -242,8 +242,22 @@
   }
   .nav button{
     border:2px solid transparent;background:none;font:inherit;color:var(--muted);font-size:11.5px;font-weight:600;
-    display:flex;flex-direction:column;align-items:center;gap:1px;cursor:pointer;padding:4px 10px;border-radius:12px;
+    display:flex;flex-direction:column;align-items:center;gap:1px;cursor:pointer;padding:4px 7px;border-radius:12px;
   }
+  /* Cat room (v166) */
+  .cat-cv{display:block;width:100%;height:auto;image-rendering:pixelated;image-rendering:crisp-edges;border:2.5px solid var(--ink);border-radius:12px;background:var(--soft-accent);}
+  .cat-note{margin-top:10px;padding:9px 11px;border-radius:11px;background:var(--soft-accent);color:var(--soft-accent-text);font-size:12.5px;line-height:1.45;}
+  .hearts{display:inline-flex;gap:3px;}
+  .hearts i{width:13px;height:12px;display:block;background:var(--bar-bg);
+    clip-path:polygon(50% 100%,0 45%,0 18%,18% 0,36% 0,50% 16%,64% 0,82% 0,100% 18%,100% 45%);}
+  .hearts i.on{background:#e0457b;}
+  .hearts i.half{background:linear-gradient(90deg,#e0457b 50%,var(--bar-bg) 50%);}
+  .wlabel{font-size:11.5px;font-weight:700;color:var(--muted);margin:12px 0 6px;}
+  .wlabel:first-child{margin-top:0;}
+  .wrow{display:flex;flex-wrap:wrap;gap:6px;}
+  .wchip{border:2px solid var(--border);border-radius:12px;background:var(--input-bg);color:var(--text);font:inherit;font-size:13px;font-weight:600;padding:7px 11px;cursor:pointer;}
+  .wchip.on{border-color:var(--ink);background:var(--soft-accent);color:var(--soft-accent-text);box-shadow:var(--pop-sm);}
+  .wchip.locked{opacity:.5;cursor:default;}
   .nav button .ic{display:flex;}
   .nav button .ic svg{width:22px;height:22px;}
   .nav button.active{background:var(--grad-flat);color:#fff;border-color:var(--ink);}
@@ -285,7 +299,7 @@
   // ---------- constants ----------
   // Bump alongside sw.js's CACHE on every shipping change so the Settings
   // footer reflects the bundle the user is actually running.
-  var APP_VERSION = "v165";
+  var APP_VERSION = "v166";
   var PC = [ {c:"#2196F3",bg:"#e8f4fd"}, {c:"#E91E63",bg:"#fce4ec"} ]; // person colors
   var FC = { "Daily":"#FF6B35", "Weekly":"#4CAF50", "Biweekly":"#9C27B0", "Monthly":"#FF9800" };
   // Difficulty / effort: the weight used to split the workload fairly.
@@ -452,6 +466,11 @@
     // never had it yet". Pruned after DELETED_KEEP_MS.
     deleted: load("nh_deleted", {}),
     redemptions: load("nh_redemptions", []),
+    // Cat room (v166). Mood, XP and levels are calculated from the task
+    // history; only what can't be recalculated is stored and synced: the
+    // unlock count, wardrobe choices (catRoom) and treats given per cat per day.
+    catRoom: load("nh_catRoom", {}),
+    treats: load("nh_treats", {}),
     badges: load("nh_badges", {}),
     maxStreaks: load("nh_maxStreaks", [0,0]),
     badgeBaselineDate: load("nh_badgeBaselineDate", null),
@@ -540,7 +559,9 @@
   if(migrateBiweeklyAfterCompletion()) save();
 
   function load(k,def){ try{ var v=localStorage.getItem(k); return v?JSON.parse(v):def; }catch(e){ return def; } }
-  function saveLocal(){ try{
+  function saveLocal(){ catCalcCache = null; try{
+    localStorage.setItem("nh_catRoom",JSON.stringify(S.catRoom||{}));
+    localStorage.setItem("nh_treats",JSON.stringify(S.treats||{}));
     localStorage.setItem("nh_chores",JSON.stringify(S.chores));
     localStorage.setItem("nh_names",JSON.stringify(S.names));
     localStorage.setItem("nh_doneLog",JSON.stringify(S.doneLog));
@@ -565,6 +586,7 @@
   function save(){
     ensureOccurrences();
     updateMaxStreaks();
+    syncCatUnlocks();
     evaluateBadges();
     saveLocal();
     pushState();
@@ -796,10 +818,13 @@
       if(overdue.length === 0) return;
       overdue.sort(function(a,b){ return a.dStr < b.dStr ? 1 : -1; }); // newest first
       var carryAssignee = overdue[0].assignee;
+      // Remember the day it was first due, so the cat room still knows how
+      // late a card is after it has rolled forward (v166).
+      var since = overdue.reduce(function(m, item){ var o = S.occurrences[item.key]; var s0 = (o && typeof o.since === "string" && o.since < item.dStr) ? o.since : item.dStr; return (!m || s0 < m) ? s0 : m; }, null);
       overdue.forEach(function(item){ S.occurrences[item.key] = { tombstone: true, lm: Date.now() }; });
       var todayKey = occKey(c.id, TODAY);
       if(S.occurrences[todayKey]) return; // today already has a card/skip — respect it
-      S.occurrences[todayKey] = { assignee: carryAssignee, done:false, doneAt:null, pinned:true, rolled:true };
+      S.occurrences[todayKey] = { assignee: carryAssignee, done:false, doneAt:null, pinned:true, rolled:true, since: since };
     });
   }
   function parseYmd(s){
@@ -1330,7 +1355,7 @@
     return refreshInFlight;
   }
 
-  function stateDoc(){ return { v:3, names:S.names, chores:S.chores, doneLog:S.doneLog, reminders:S.reminders, occurrences:S.occurrences, balances:S.balances, rewards:S.rewards, redemptions:S.redemptions, badges:S.badges, maxStreaks:S.maxStreaks, badgeBaselineDate:S.badgeBaselineDate, badgeBaselineAt:S.badgeBaselineAt, badgeBaselineBalances:S.badgeBaselineBalances, scheduleClearedAt:S.scheduleClearedAt, holidayMode:bothOnHoliday(), holiday:(Array.isArray(S.holiday)?S.holiday:[false,false]), lastBalanceMonth:S.lastBalanceMonth, rumMilestonesHit:S.rumMilestonesHit, biweeklyModeMigrated:!!S.biweeklyModeMigrated, deleted:S.deleted||{} }; }
+  function stateDoc(){ return { v:3, names:S.names, chores:S.chores, doneLog:S.doneLog, reminders:S.reminders, occurrences:S.occurrences, balances:S.balances, rewards:S.rewards, redemptions:S.redemptions, catRoom:S.catRoom||{}, treats:S.treats||{}, badges:S.badges, maxStreaks:S.maxStreaks, badgeBaselineDate:S.badgeBaselineDate, badgeBaselineAt:S.badgeBaselineAt, badgeBaselineBalances:S.badgeBaselineBalances, scheduleClearedAt:S.scheduleClearedAt, holidayMode:bothOnHoliday(), holiday:(Array.isArray(S.holiday)?S.holiday:[false,false]), lastBalanceMonth:S.lastBalanceMonth, rumMilestonesHit:S.rumMilestonesHit, biweeklyModeMigrated:!!S.biweeklyModeMigrated, deleted:S.deleted||{} }; }
   // ---------- merge-on-receive helpers ----------
   // The sync doc is last-writer-wins as a whole, which drops a record one phone
   // changed if the other's doc didn't have it. For the collections where a
@@ -1436,6 +1461,11 @@
     if(Array.isArray(d.balances)&&d.balances.length===2) S.balances=d.balances;
     if(Array.isArray(d.rewards)) S.rewards = replace ? d.rewards : mergeList(S.rewards, d.rewards, "reward", S.deleted);
     if(Array.isArray(d.redemptions)) S.redemptions = replace ? d.redemptions : mergeById(S.redemptions, d.redemptions);
+    // Cat room: a phone still on v165 pushes a doc without these two fields —
+    // then we simply keep ours (and the next push from here restores them).
+    if(d.catRoom&&typeof d.catRoom==="object") S.catRoom = replace ? d.catRoom : mergeCatRoom(S.catRoom, d.catRoom);
+    if(d.treats&&typeof d.treats==="object") S.treats = replace ? d.treats : mergeTreats(S.treats, d.treats);
+    catCalcCache = null;
     // Track whether the incoming badges blob carried leftover non per-person
     // keys — that means the remote was last written by a pre-v127 client and
     // we should push the cleaned-up shape back so the next pull doesn't loop.
@@ -1474,7 +1504,9 @@
     clampBalances(); // a partner on an older build can push a negative balance — fix on receive.
     invalidateBadgeStats(); // remote may have new completions — cache is stale
     updateMaxStreaks();
+    var catBumped = syncCatUnlocks();
     var newlyUnlocked = evaluateBadges();
+    if(catBumped){ if(!newlyUnlocked) newlyUnlocked = []; newlyUnlocked = newlyUnlocked.concat(["catRoom"]); }
     // If the remote was dirty, we converted biweekly tasks, OR we unlocked
     // something new, push the corrected doc back so other devices (and the
     // next pull) see the right state.
@@ -1875,16 +1907,18 @@
       {id:"nightOwl",     cat:"Helping", icon:"🌙", name:"Night Owl",    desc:"Partner task done after 9 PM.",             check:function(s){return s.helpedAfter9pm;}},
       {id:"teamPlayer",   cat:"Helping", icon:"🤲", name:"Team Player",  desc:"50% of your done tasks were partner's.",    check:function(s){return s.teamPlayer;}},
       // Rewards / catalog
-      {id:"firstTreat",   cat:"Rewards", icon:"💸", name:"First Treat",      desc:"First reward redeemed.",            check:function(s){return s.redemptionCount>=1;}},
-      {id:"spender",      cat:"Rewards", icon:"💸", name:"Spender",          desc:"5 redemptions.",                    check:function(s){return s.redemptionCount>=5;}},
-      {id:"bigSpender",   cat:"Rewards", icon:"💸", name:"Big Spender",      desc:"20 redemptions.",                   check:function(s){return s.redemptionCount>=20;}},
-      {id:"catalogStarter",cat:"Rewards",icon:"📚", name:"Catalog Starter",  desc:"Added your first reward.",          check:function(s){return s.catalogCount>=1;}},
-      {id:"catalogBuilder",cat:"Rewards",icon:"📚", name:"Catalog Builder",  desc:"Added 5 rewards.",                  check:function(s){return s.catalogCount>=5;}},
-      {id:"catalogMaster",cat:"Rewards", icon:"📚", name:"Catalog Master",   desc:"Added 20 rewards.",                 check:function(s){return s.catalogCount>=20;}},
-      {id:"generousReward",cat:"Rewards",icon:"💝", name:"Generous Reward", desc:"Added a reward worth over 50 Purrs.",check:function(s){return s.maxRewardCost>50;}},
-      {id:"luckyDay",     cat:"Rewards", icon:"🎰", name:"Lucky Day",        desc:"Earned 20+ Purrs in a single day.", check:function(s){return s.maxDayEarning>=20;}},
-      {id:"saver",        cat:"Rewards", icon:"🏦", name:"Saver",            desc:"Held 100 Purrs in balance.",        check:function(s){return s.maxBalance>=100;}},
-      {id:"treasury",     cat:"Rewards", icon:"🏦", name:"Treasury",         desc:"Held 500 Purrs in balance.",        check:function(s){return s.maxBalance>=500;}}
+      // v166: the reward-catalog badges became treat badges (new ids, so an
+      // old catalog unlock can't pass for a treat one). Nobody had redeemed.
+      {id:"treat1",       cat:"Treats", icon:"🐟", name:"First Treat",      desc:"Gave a cat its first treat.",        check:function(s){return s.treatCount>=1;}},
+      {id:"treat5",       cat:"Treats", icon:"🐟", name:"Snack Giver",      desc:"5 treats given.",                    check:function(s){return s.treatCount>=5;}},
+      {id:"treat20",      cat:"Treats", icon:"🐟", name:"Big Spender",      desc:"20 treats given.",                   check:function(s){return s.treatCount>=20;}},
+      {id:"treat50",      cat:"Treats", icon:"🍣", name:"Treat Regular",    desc:"50 treats given.",                   check:function(s){return s.treatCount>=50;}},
+      {id:"treat100",     cat:"Treats", icon:"🍣", name:"Treat Master",     desc:"100 treats given.",                  check:function(s){return s.treatCount>=100;}},
+      {id:"treat200",     cat:"Treats", icon:"🍣", name:"Feast Keeper",     desc:"200 treats given.",                  check:function(s){return s.treatCount>=200;}},
+      {id:"treatAll3",    cat:"Treats", icon:"💝", name:"No Favourites",    desc:"Gave all three cats a treat on the same day.", check:function(s){return s.treatedAll3;}},
+      {id:"luckyDay",     cat:"Purrs", icon:"🎰", name:"Lucky Day",        desc:"Earned 20+ Purrs in a single day.", check:function(s){return s.maxDayEarning>=20;}},
+      {id:"saver",        cat:"Purrs", icon:"🏦", name:"Saver",            desc:"Held 100 Purrs in balance.",        check:function(s){return s.maxBalance>=100;}},
+      {id:"treasury",     cat:"Purrs", icon:"🏦", name:"Treasury",         desc:"Held 500 Purrs in balance.",        check:function(s){return s.maxBalance>=500;}}
     ];
   }
 
@@ -2064,6 +2098,8 @@
         helpedAfter9pm: pp.helpedAfter9pm,
         teamPlayer: teamPlayer,
         redemptionCount: redCount,
+        treatCount: (S.catRoom && Array.isArray(S.catRoom.totals) && S.catRoom.totals[p]) || 0,
+        treatedAll3: !!(S.catRoom && Array.isArray(S.catRoom.all3) && S.catRoom.all3[p]),
         catalogCount: catalogCount,
         maxRewardCost: maxRewardCost,
         maxDayEarning: pp.maxDayEarning,
@@ -2488,7 +2524,7 @@
       alert("This task is already done. Uncheck it first if you want to skip it.");
       return;
     }
-    S.occurrences[key] = { tombstone: true, lm: Date.now() };
+    S.occurrences[key] = { tombstone: true, lm: Date.now(), why: "skip" }; // why → the cat room knows this was a skip
     save(); render();
   }
 
@@ -2540,7 +2576,7 @@
     // date. Tombstone the source so isDue/ensureOccurrences don't re-place a
     // card on the original day.
     var srcAssignee = occAssignee(ch, fromDate);
-    S.occurrences[occKey(ch.id, fromDate)] = { tombstone: true, lm: Date.now() };
+    S.occurrences[occKey(ch.id, fromDate)] = { tombstone: true, lm: Date.now(), why: "move" };
     // manual:true so a moved linked-after child isn't swept by syncAfterChores'
     // orphan-drop (it has no parent at toDate-N) the instant save() runs.
     S.occurrences[toKey] = { assignee: srcAssignee, done: false, doneAt: null, pinned: true, manual: true, lm: Date.now() };
@@ -2594,7 +2630,7 @@
     }
     // The tapped card.
     var srcAssignee = occAssignee(ch, fromDate);
-    S.occurrences[occKey(ch.id, fromDate)] = { tombstone: true, lm: Date.now() };
+    S.occurrences[occKey(ch.id, fromDate)] = { tombstone: true, lm: Date.now(), why: "move" };
     place(toDate, srcAssignee);
     // The future lane, each keeping its own person.
     future.forEach(function(f){
@@ -2983,6 +3019,557 @@
     return wrap;
   }
 
+  // ====================================================================
+  // Cat room (v166)
+  // --------------------------------------------------------------------
+  // Each task belongs to a cat (Rum, Atena, Thor) or to all three. The cats'
+  // mood (0-5 hearts), their XP/levels and the household streak are
+  // CALCULATED from the occurrence history on every render — nothing about
+  // mood is stored. Stored + synced: S.catRoom { unlocked, set, totals, all3 }
+  // and S.treats { "<cat>_<ymd>": { by:[n0,n1] } }.
+  // Rules (agreed 19 + 27 Dec 2026):
+  //  - a day late −1 · moved −1 · skipped −½ · forgotten (2 days with no tick,
+  //    move or skip) −2 in total for its cat and −½ for the other two
+  //  - a Daily task counts half, for mood and for XP
+  //  - +1 heart a day; a cat with a forgotten task still open doesn't recover
+  //  - treat: 5 Purrs = +1 heart, 2 per cat per day, max 3 hearts while that
+  //    cat has a forgotten task open
+  //  - XP = the task's effort; half while the cat is at 2 hearts or fewer
+  // ====================================================================
+  var CAT_IDS = ["rum","atena","thor"];
+  var CAT_NAME = { rum:"Rum", atena:"Atena", thor:"Thor" };
+  var CAT_AREA = { rum:"Floors, trash and his own things", atena:"Kitchen and food", thor:"Bedroom, bathroom and laundry" };
+  var CAT_COST = { rum:25, atena:45, thor:25 };       // XP per level
+  var CAT_XP_SINCE = "2026-06-01";
+  var CAT_SIM_DAYS = 30;     // how far back mood is replayed
+  var CAT_OPEN_DAYS = 14;    // a forgotten task stops counting as "open" after this (same window as rollovers)
+  var TREAT_COST = 5, TREATS_PER_DAY = 2;
+  var STREAK_MILESTONES = [7, 14, 30, 60, 100];
+  // Starter pack, in unlock order. One step opens each time any cat reaches
+  // an unlock level (2, 4, 6, 8, 10, then every 5). Shared, kept for good.
+  var CAT_UNLOCKS = [
+    { id:"basics",   label:"T-shirts and trousers", wear:["tee","trousers"] },
+    { id:"rug",      label:"Rug",       room:"rug" },
+    { id:"collar",   label:"Collar",    acc:"collar" },
+    { id:"plant",    label:"Plant",     room:"plant" },
+    { id:"slippers", label:"Slippers",  wear:["slippers"] },
+    { id:"tree",     label:"Cat tree",  room:"tree" },
+    { id:"bow",      label:"Bow",       acc:"bow" },
+    { id:"hoodie",   label:"Hoodies",   wear:["hoodie"] },
+    { id:"lamp",     label:"Lamp",      room:"lamp" }
+  ];
+  var WEAR_ORDER = ["tee","trousers","hoodie","slippers"];
+  var WEAR_NAME = { tee:"T-shirt", trousers:"Trousers", hoodie:"Hoodie", slippers:"Slippers" };
+  var ROOM_NAME = { rug:"Rug", plant:"Plant", tree:"Cat tree", lamp:"Lamp" };
+  var catCalcCache = null;
+  var catNote = "";          // one-line feedback under the room (transient)
+
+  // Which cat a task belongs to. The task form can set c.cat; otherwise it is
+  // guessed from the name, and anything that fits no area counts for all three.
+  function catOf(c){
+    if(c && (c.cat==="rum" || c.cat==="atena" || c.cat==="thor" || c.cat==="all")) return c.cat;
+    var n = String((c && c.name) || "").toLowerCase();
+    if(/\brum\b|hoover|vacuum|trash|rubbish|dust|floor|mop|sweep|litter/.test(n)) return "rum";
+    if(/dish|kitchen|grocer|cook|food|fridge|oven|meal/.test(n)) return "atena";
+    if(/sheet|cloth|laundry|towel|toilet|bathroom|shower|bed|fold/.test(n)) return "thor";
+    return "all";
+  }
+  function catRoomState(){
+    var r = S.catRoom;
+    if(!r || typeof r !== "object" || Array.isArray(r)) r = S.catRoom = {};
+    if(typeof r.unlocked !== "number") r.unlocked = 0;
+    if(!r.set || typeof r.set !== "object") r.set = {};
+    if(!Array.isArray(r.totals) || r.totals.length !== 2) r.totals = [0,0];
+    if(!Array.isArray(r.all3) || r.all3.length !== 2) r.all3 = [false,false];
+    if(!S.treats || typeof S.treats !== "object" || Array.isArray(S.treats)) S.treats = {};
+    return r;
+  }
+  // Merge two phones' cat-room state: unlocks and treat counts only ever grow;
+  // each wardrobe choice is won by whoever changed it last.
+  function mergeCatRoom(l, r){
+    l = (l && typeof l === "object") ? l : {}; r = (r && typeof r === "object") ? r : {};
+    var out = { unlocked: Math.max(l.unlocked||0, r.unlocked||0), set:{}, totals:[0,0], all3:[false,false] };
+    [0,1].forEach(function(p){
+      out.totals[p] = Math.max((l.totals && l.totals[p])||0, (r.totals && r.totals[p])||0);
+      out.all3[p] = !!((l.all3 && l.all3[p]) || (r.all3 && r.all3[p]));
+    });
+    [l.set||{}, r.set||{}].forEach(function(m){
+      Object.keys(m).forEach(function(k){
+        var x = m[k]; if(!x || typeof x !== "object") return;
+        if(!out.set[k] || (x.lm||0) > (out.set[k].lm||0)) out.set[k] = x;
+      });
+    });
+    return out;
+  }
+  function mergeTreats(l, r){
+    var out = {};
+    [l||{}, r||{}].forEach(function(m){
+      Object.keys(m).forEach(function(k){
+        var x = m[k]; if(!x || !Array.isArray(x.by)) return;
+        var cur = out[k] || { by:[0,0] };
+        out[k] = { by:[Math.max(cur.by[0]||0, x.by[0]||0), Math.max(cur.by[1]||0, x.by[1]||0)] };
+      });
+    });
+    return out;
+  }
+  function treatsOn(cat, dayStr){
+    var t = S.treats && S.treats[cat+"_"+dayStr];
+    return (t && Array.isArray(t.by)) ? (t.by[0]||0) + (t.by[1]||0) : 0;
+  }
+  function crGet(key, def){ var s = catRoomState().set[key]; return (s && typeof s === "object" && "v" in s) ? s.v : def; }
+  function crSet(key, v){ catRoomState().set[key] = { v:v, lm:Date.now() }; save(); render(); }
+  function unlockSteps(level){
+    var n = 0;
+    [2,4,6,8,10].forEach(function(L){ if(level >= L) n++; });
+    if(level >= 15) n += Math.floor((level - 10) / 5);
+    return n;
+  }
+  function stepUnlocked(id){
+    var n = catRoomState().unlocked;
+    for(var i = 0; i < CAT_UNLOCKS.length; i++){ if(CAT_UNLOCKS[i].id === id) return i < n; }
+    return false;
+  }
+  function wearUnlocked(item){ return stepUnlocked(item === "tee" || item === "trousers" ? "basics" : item); }
+  function wearOn(p, item){ return wearUnlocked(item) && crGet("wear:"+p+":"+item, true) !== false; }
+  function roomOn(item){ return stepUnlocked(item) && crGet("room:"+item, true) !== false; }
+  function accOf(cat){
+    var v = crGet("acc:"+cat, stepUnlocked("collar") ? "collar" : "none");
+    if(v === "bow" && !stepUnlocked("bow")) v = "none";
+    if(v === "collar" && !stepUnlocked("collar")) v = "none";
+    return v;
+  }
+  function poseOf(hearts){ return hearts >= 4.5 ? "happy" : hearts > 2 ? "upset" : "very"; }
+  function moodWord(hearts){ return hearts >= 4.5 ? "Happy" : hearts > 2 ? "Upset" : "Very upset"; }
+  function fmtHalf(n){ var w = Math.floor(n), half = n > w; return (w || !half ? String(w) : "") + (half ? "½" : ""); }
+  function dayOfIso(iso){ if(!iso) return null; var d = new Date(iso); return isNaN(d.getTime()) ? null : ymd(d); }
+
+  // Replays the last CAT_SIM_DAYS days of task history into hearts, and the
+  // whole history since CAT_XP_SINCE into XP. Pure: reads S, writes nothing.
+  function catRoomCalc(){
+    if(catCalcCache) return catCalcCache;
+    catRoomState();
+    var byId = {}; S.chores.forEach(function(c){ byId[String(c.id)] = c; });
+    var todayStr = ymd(TODAY);
+    var days = [], idx = {}, i;
+    for(i = CAT_SIM_DAYS; i >= 0; i--) days.push(ymd(addDays(TODAY, -i)));
+    days.forEach(function(d, n){ idx[d] = n; });
+    var ev = days.map(function(){ return []; });
+    var openSpans = { rum:[], atena:[], thor:[] };   // [fromDay, toDay] with no recovery
+    var openNow = { rum:[], atena:[], thor:[] };     // names of forgotten tasks still open today
+    var xpItems = [];
+    var lastBad = null, earliest = null;
+    Object.keys(S.occurrences || {}).forEach(function(key){
+      var o = S.occurrences[key]; if(!o) return;
+      var dash = key.indexOf("_"); if(dash < 0) return;
+      var c = byId[key.slice(0, dash)]; if(!c) return;
+      var dStr = key.slice(dash + 1);
+      var date = parseYmd(dStr); if(!date) return;
+      var cat = catOf(c), cats = cat === "all" ? CAT_IDS : [cat];
+      var w = (c.freq === "Daily" && c.kind !== "oneTime") ? 0.5 : 1;
+      var resolved = null;   // the day it was ticked, moved or skipped
+      if(o.tombstone){
+        // Only skips/moves made since v166 carry `why`; older tombstones (and
+        // the ones the scheduler writes) say nothing about mood.
+        if(o.why !== "skip" && o.why !== "move") return;
+        resolved = (typeof o.lm === "number") ? ymd(new Date(o.lm)) : dStr;
+        if(idx[resolved] != null) ev[idx[resolved]].push({ kind:o.why, cats:cats, amt:(o.why === "move" ? 1 : 0.5) * w, name:c.name });
+      } else {
+        if(o.cover != null) return;            // optional holiday cover card — never counts against anyone
+        if(dStr > todayStr) return;
+        if(!earliest || dStr < earliest) earliest = dStr;
+        if(o.done){
+          resolved = dayOfIso(o.doneAt) || dStr;
+          if(dStr >= CAT_XP_SINCE) xpItems.push({ cats:cats, pts:effortOf(c) * w, day:resolved });
+        }
+      }
+      // A linked task that wasn't done rolls forward to today every day; `since`
+      // is the day it was first due, and that is the day lateness counts from.
+      var due = dStr;
+      if(!o.tombstone && typeof o.since === "string" && o.since < dStr && parseYmd(o.since)){ due = o.since; date = parseYmd(due); }
+      if(due >= todayStr) return;               // today's tasks aren't late yet
+      if(resolved && resolved <= due) return;   // dealt with on its day
+      var d1 = ymd(addDays(date, 1)), d2 = ymd(addDays(date, 2));
+      if(idx[d1] != null) ev[idx[d1]].push({ kind:"late", cats:cats, amt:1 * w, name:c.name });
+      if(resolved && resolved <= d1) return;    // done the day after — late, not forgotten
+      if(d2 > todayStr) return;
+      // Forgotten: a second day went by with nothing done about it.
+      var expire = ymd(addDays(date, CAT_OPEN_DAYS));
+      var end = resolved || (expire < todayStr ? expire : todayStr);
+      if(idx[d2] != null) ev[idx[d2]].push({ kind:"forgot", cats:cats, amt:1 * w, others:0.5 * w, name:c.name });
+      cats.forEach(function(k){ openSpans[k].push([d2, end, !!resolved]); });
+      if(!resolved && expire >= todayStr) cats.forEach(function(k){ openNow[k].push(c.name); });
+      if(!lastBad || end > lastBad) lastBad = end;
+    });
+    function openOn(cat, dayStr){
+      var sp = openSpans[cat];
+      for(var n = 0; n < sp.length; n++){ if(sp[n][0] <= dayStr && dayStr <= sp[n][1]) return true; }
+      return false;
+    }
+    // Treats stay capped at 3 only until the task is dealt with; recovery
+    // waits one day longer (the day it is ticked still counts as a bad day).
+    function cappedOn(cat, dayStr){
+      var sp = openSpans[cat];
+      for(var n = 0; n < sp.length; n++){ if(sp[n][0] <= dayStr && (sp[n][2] ? dayStr < sp[n][1] : dayStr <= sp[n][1])) return true; }
+      return false;
+    }
+    var hearts = { rum:5, atena:5, thor:5 }, hist = [], events = [];
+    days.forEach(function(dayStr, n){
+      CAT_IDS.forEach(function(k){ if(n > 0 && !openOn(k, dayStr)) hearts[k] = Math.min(5, hearts[k] + 1); });
+      ev[n].forEach(function(e){
+        var loss = {};
+        e.cats.forEach(function(k){ loss[k] = e.amt; });
+        if(e.kind === "forgot") CAT_IDS.forEach(function(k){ if(e.cats.indexOf(k) < 0) loss[k] = e.others; });
+        Object.keys(loss).forEach(function(k){ hearts[k] = Math.max(0, hearts[k] - loss[k]); });
+        events.push({ day:dayStr, kind:e.kind, name:e.name, loss:loss });
+      });
+      CAT_IDS.forEach(function(k){
+        var cap = cappedOn(k, dayStr) ? 3 : 5, t = treatsOn(k, dayStr);
+        for(var j = 0; j < t; j++){ if(hearts[k] < cap) hearts[k] = Math.min(cap, hearts[k] + 1); }
+        hearts[k] = Math.round(hearts[k] * 2) / 2;
+      });
+      hist.push({ rum:hearts.rum, atena:hearts.atena, thor:hearts.thor });
+    });
+    var xp = { rum:0, atena:0, thor:0 };
+    xpItems.forEach(function(it){
+      var n = idx[it.day];
+      it.cats.forEach(function(k){
+        var sad = (n != null) && hist[n][k] <= 2;
+        xp[k] += it.pts * (sad ? 0.5 : 1);
+      });
+    });
+    var levels = {}, steps = 0;
+    CAT_IDS.forEach(function(k){
+      var cost = CAT_COST[k], total = Math.floor(xp[k]);
+      var lv = 1 + Math.floor(total / cost);
+      levels[k] = { level:lv, into: total - (lv - 1) * cost, cost:cost, xp:total };
+      steps += unlockSteps(lv);
+    });
+    // Streak: days in a row with nothing forgotten.
+    var from = lastBad || earliest || todayStr;
+    if(!lastBad && from < CAT_XP_SINCE) from = CAT_XP_SINCE;
+    var streak = Math.max(0, daysBetween(parseYmd(from), TODAY));
+    var open = {};
+    CAT_IDS.forEach(function(k){ open[k] = openNow[k].length > 0; });
+    var weekAgo = ymd(addDays(TODAY, -6));
+    catCalcCache = {
+      hearts:hearts, open:open, openNow:openNow, levels:levels, steps:steps, streak:streak,
+      events: events.filter(function(e){ return e.day >= weekAgo; }).reverse()
+    };
+    return catCalcCache;
+  }
+
+  // Keep the stored unlock count in step with the cats' levels (it only grows)
+  // and drop treat records too old to matter. Returns true if it changed S.
+  function syncCatUnlocks(){
+    if(!CAT_IDS) return false;   // boot-time save() runs before this module's vars are assigned
+    var r = catRoomState();
+    catCalcCache = null;
+    var calc = catRoomCalc(), changed = false;
+    var had = r.unlocked;
+    if(calc.steps > had){
+      r.unlocked = calc.steps; changed = true;
+      var fresh = CAT_UNLOCKS.slice(had, calc.steps).map(function(u){ return u.label; });
+      if(fresh.length) queueCatPopup("rum", "New in the cat room: " + fresh.join(", ") + ".");
+    }
+    var cutoff = ymd(addDays(TODAY, -(CAT_SIM_DAYS + 5)));
+    Object.keys(S.treats).forEach(function(k){
+      var dash = k.indexOf("_");
+      if(dash < 0 || k.slice(dash + 1) < cutoff){ delete S.treats[k]; changed = true; }
+    });
+    return changed;
+  }
+
+  function lossText(e){
+    var what = e.kind === "move"   ? "You moved '" + e.name + "'. The babies are upset."
+             : e.kind === "skip"   ? "You skipped '" + e.name + "'."
+             : e.kind === "forgot" ? "'" + e.name + "' was forgotten for two days."
+             :                       "'" + e.name + "' wasn't done on its day.";
+    var parts = CAT_IDS.filter(function(k){ return e.loss[k]; }).map(function(k){ return CAT_NAME[k] + " −" + fmtHalf(e.loss[k]); });
+    return what + " " + parts.join(", ") + ".";
+  }
+  // Pop a cat message for every loss this phone hasn't shown yet. The first
+  // run just records what's already there, so updating to v166 isn't greeted
+  // by a month of old news.
+  function checkCatLosses(){
+    var calc = catRoomCalc(), seen = null;
+    try{ seen = JSON.parse(localStorage.getItem("nh_catSeen") || "null"); }catch(e){}
+    var first = !seen || typeof seen !== "object";
+    if(first) seen = {};
+    var next = {}, changed = first;
+    calc.events.forEach(function(e){
+      var id = e.day + "|" + e.kind + "|" + e.name;
+      next[id] = 1;
+      if(seen[id]) return;
+      changed = true;
+      if(first) return;
+      var worst = CAT_IDS.slice().sort(function(a, b){ return (e.loss[b]||0) - (e.loss[a]||0); })[0];
+      queueCatPopup(worst, lossText(e));
+    });
+    if(changed){ try{ localStorage.setItem("nh_catSeen", JSON.stringify(next)); }catch(e){} }
+  }
+
+  function giveTreat(cat){
+    var p = (S.deviceUser === 0 || S.deviceUser === 1) ? S.deviceUser : 0;
+    var r = catRoomState(), calc = catRoomCalc();
+    var dayStr = ymd(TODAY), key = cat + "_" + dayStr;
+    var cap = calc.open[cat] ? 3 : 5;
+    if(treatsOn(cat, dayStr) >= TREATS_PER_DAY){ catNote = CAT_NAME[cat] + " already had " + TREATS_PER_DAY + " treats today."; render(); return; }
+    if(calc.hearts[cat] >= cap){
+      catNote = cap === 5 ? CAT_NAME[cat] + " is already at 5 hearts. No Purrs spent."
+                          : CAT_NAME[cat] + " won't go past 3 hearts until '" + calc.openNow[cat][0] + "' is ticked or skipped.";
+      render(); return;
+    }
+    if((S.balances[p]||0) < TREAT_COST){ catNote = "A treat costs " + TREAT_COST + " Purrs. " + S.names[p] + " has " + (S.balances[p]||0) + "."; render(); return; }
+    S.balances[p] = (S.balances[p]||0) - TREAT_COST;
+    var t = S.treats[key];
+    if(!t || !Array.isArray(t.by)) t = S.treats[key] = { by:[0,0] };
+    t.by[p] = (t.by[p]||0) + 1;
+    r.totals[p] = (r.totals[p]||0) + 1;
+    if(CAT_IDS.every(function(k){ var x = S.treats[k+"_"+dayStr]; return x && x.by && x.by[p] > 0; })) r.all3[p] = true;
+    catCalcCache = null;
+    var now = catRoomCalc().hearts[cat];
+    catNote = CAT_NAME[cat] + " got a treat and is now at " + fmtHalf(now) + (now === 1 ? " heart." : " hearts.");
+    save(); render();
+  }
+
+  // ----- pixel art (one character per pixel; "." = empty, "o" = ink) -----
+  var PX_CAT = ["..oo........oo..",".offo......offo.",".ofifo....ofifo.",".offffooooffffo.",".offftfttftfffo.","R5","R6","R7",".obffwwppwwffbo.",".obbwwwMMwwwbbo.","..obbwwwwwwbbo..","...oobbbbbboo...","..obbbwwwwbbbo..",".obbbbwwwwbbbbo.",".obbbbwwwwbbbbo.",".obbobbwwbbobbo.","..oo.oooooo.oo.."];
+  var PX_FACE = { happy:[".offkffffffkffo.",".ofkfkffffkfkfo.",".offffffffffffo.","pp"], upset:[".offoffffffoffo.",".offfoffffofffo.",".offekffffkeffo.","oo"] };
+  var PX_EARS_FLAT = ["................","................","ooo..........ooo","ofifoooooooofifo"];
+  var PX_BACK = ["..oo........oo..",".offo......offo.",".offfo....offfo.",".offffooooffffo.",".offftfttftfffo.",".offffffffffffo.",".offffttttffffo.",".offffffffffffo.",".obffffttffffbo.",".obbbbbbbbbbbbo.","..obbbbttbbbbo..","...oobbbbbboo...","..obbbbttbbbbo..",".obbbbbbbbbbbbo.",".obbbbbttbbbbbo.",".obbbbbbbbbbbboo","..oooooooooooobo"];
+  var PX_SCRIB = ["o.o.o",".o.o.","o.o.o"], PX_HEART = [".oo.oo.","orrorro","orrrrro",".orrro.","..oro..","...o..."], PX_DOTS = ["o.o.o"];
+  var PX_COLLAR = ["...ccccyycccc..."], PX_COLLAR_BACK = ["...cccccccccc..."], PX_BOW = [".....rrddrr.....",".....rr..rr....."];
+  var PX_ACC_PAL = { c:"#2f9c95", y:"#f6c453", r:"#e0457b", d:"#a82a57" };
+  var PX_CAT_PAL = {
+    atena:{f:"#4a3528",b:"#eadfc8",t:"#4a3528",w:"#f6efe2",e:"#6fb7e8",k:"#1d2b4a",i:"#c98a8a",p:"#c98a8a"},
+    thor: {f:"#9a938a",b:"#b7b0a6",t:"#5e5850",w:"#f4f1ec",e:"#7fc0ea",k:"#1d2b4a",i:"#e7a9a9",p:"#d98b8b"},
+    rum:  {f:"#f0913a",b:"#f3a04e",t:"#cf6f1f",w:"#fff6ea",e:"#8a6428",k:"#2a1c08",i:"#f4b6b0",p:"#e88a8a"}
+  };
+  var PX_LAMP = ["..oooo..",".oyyyyo.","oyyyyyyo","oooooooo","...oo...","...oo...","...oo...","...oo...","...oo...","...oo...","..oooo.."];
+  var PX_TREE = ["...oooooo...","...obbbbo...","...oooooo...",".....oo.....","oooooooooo..","obbbbbbbbo..","oooooooooo..",".....oo.....",".....oo.....","..oooooooo..","..obbbbbbo..","..oooooooo.."];
+  var PX_PLANT = ["..g..g..",".ggggg..","..ggggg.","...gg...",".oooooo.",".otttto.","..otto..","..oooo.."];
+  var PX_ITEM_PAL = { r:"#e0457b", y:"#f6c453", p:"#b9a7ff", w:"#ffffff", t:"#c98a4a", s:"#e7c59a", b:"#8a7bd6", g:"#4fb06a" };
+  var PX_YOU = ["ooooo",".ooo.","..o.."];
+  var PX_PERSON = [
+    ["...cccccc...","..cccccccc..","..ccccccccc.","..hssssssh..","..hskssksh..","..hhsssshh..","..hhhmmhhh..","...hhhhhh...","....ssss....","..swwwwwws..",".sswwwwwwss.",".sswwwwwwss.",".sswwwwwwss.",".sswwwwwwss.","...wwwwww...","..uuuuuuuu..","..uuu..uuu..","..sss..sss..","..sss..sss..","..sss..sss..",".ssss..ssss."],
+    ["...hhhhhh...","..hlhhhhlh..",".hhhsssshhh.",".hlsssssslh.",".hhsksskshh.",".lhsssssshl.",".hhssmmsshh.",".hlhsssshlh.",".hhhhsshhhh.",".lhwwwwwwhl.",".hswwwwwwsh.","..swwwwwws..","..swwwwwws..","..swwwwwws..","...wwwwww...","...uuuuuu...","...uuuuuu...","...ss..ss...","...ss..ss...","...ss..ss...","...ss..ss..."]
+  ];
+  var PX_PERSON_PAL = [
+    {c:"#a9a9b0",h:"#2a1c14",s:"#e0a57c",k:"#1b1210",m:"#c9766a",w:"#f4f2ee",u:"#5b8fd6"},
+    {h:"#6b4226",l:"#a8713a",s:"#eab894",k:"#2a1c14",m:"#c9766a",w:"#f4f2ee",u:"#b9a7ff"}
+  ];
+  var PX_WEAR = [
+    { tee:{y:9,pal:{t:"#3f7fd0"},rows:["..tttttttt..",".tttttttttt.",".tttttttttt.","..tttttttt..","..tttttttt..","..tttttttt.."]},
+      trousers:{y:15,pal:{p:"#34323f"},rows:["..pppppppp..","..ppp..ppp..","..ppp..ppp..","..ppp..ppp..","..ppp..ppp.."]},
+      hoodie:{y:8,pal:{j:"#6a55c9",k:"#f4f2ee",q:"#5846ad"},rows:["...jj..jj...","..jjjjjjjj..",".jjjjjjjjjj.",".jjjjkkjjjj.",".jjjjjjjjjj.","..jjqqqqjj..","..jjqqqqjj.."]},
+      slippers:{y:20,pal:{f:"#c9a36a"},rows:[".ffff..ffff."]} },
+    { tee:{y:9,pal:{t:"#e9618c"},rows:["...tttttt...","..tttttttt..","..tttttttt..","...tttttt...","...tttttt...","...tttttt..."]},
+      trousers:{y:15,pal:{p:"#4a5a8a"},rows:["...pppppp...","...pppppp...","...pp..pp...","...pp..pp...","...pp..pp..."]},
+      hoodie:{y:9,pal:{j:"#2f9c95",k:"#f4f2ee",q:"#257f79"},rows:["...jjjjjj...","..jjjjjjjj..","..jjjkkjjj..","..jjjjjjjj..","...jqqqqj...","...jqqqqj..."]},
+      slippers:{y:20,pal:{f:"#f3d36b"},rows:["..fff..fff.."]} }
+  ];
+  function pxGrid(rows, pal){ return rows.map(function(row){ return row.split("").map(function(ch){ return ch === "." ? null : (pal[ch] || "#f0f"); }); }); }
+  function pxOverlay(g, rows, pal, y){ rows.forEach(function(row, r){ for(var c = 0; c < row.length; c++){ if(row[c] !== ".") g[y+r][c] = pal[row[c]] || "#f0f"; } }); return g; }
+  function pxPaint(ctx, g, x, y, halo){
+    var r, c;
+    if(halo){ ctx.fillStyle = halo; for(r = 0; r < g.length; r++) for(c = 0; c < g[r].length; c++){ if(!g[r][c]) continue; ctx.fillRect(x+c-1, y+r, 3, 1); ctx.fillRect(x+c, y+r-1, 1, 3); } }
+    for(r = 0; r < g.length; r++) for(c = 0; c < g[r].length; c++){ if(!g[r][c]) continue; ctx.fillStyle = g[r][c]; ctx.fillRect(x+c, y+r, 1, 1); }
+  }
+  function pxDraw(ctx, rows, x, y, pal, ink){
+    for(var r = 0; r < rows.length; r++){ var row = rows[r];
+      for(var c = 0; c < row.length; c++){ var ch = row[c]; if(ch === ".") continue;
+        ctx.fillStyle = ch === "o" ? ink : (pal[ch] || "#f0f");
+        ctx.fillRect(x+c, y+r, 1, 1); } }
+  }
+  function pxPerson(p){
+    var g = pxGrid(PX_PERSON[p], PX_PERSON_PAL[p]);
+    WEAR_ORDER.forEach(function(k){ if(wearOn(p, k)){ var l = PX_WEAR[p][k]; pxOverlay(g, l.rows, l.pal, l.y); } });
+    return g;
+  }
+  function pxCat(cat, pose, acc, ink){
+    var pal = { o:ink }, k, rows; for(k in PX_CAT_PAL[cat]) pal[k] = PX_CAT_PAL[cat][k];
+    if(pose === "very") rows = PX_BACK;
+    else { var f = PX_FACE[pose]; rows = PX_CAT.map(function(row, n){
+      if(pose === "upset" && n < 4) return PX_EARS_FLAT[n];
+      if(row === "R5") return f[0]; if(row === "R6") return f[1]; if(row === "R7") return f[2];
+      return row.replace("MM", f[3]); }); }
+    var g = pxGrid(rows, pal);
+    if(acc === "collar") pxOverlay(g, pose === "very" ? PX_COLLAR_BACK : PX_COLLAR, PX_ACC_PAL, 10);
+    if(acc === "bow" && pose !== "very") pxOverlay(g, PX_BOW, PX_ACC_PAL, 10);
+    return g;
+  }
+  function isDarkScheme(){ try{ return !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches); }catch(e){ return false; } }
+  function paintCatRoom(cv, calc){
+    if(!cv || !cv.getContext) return;
+    var ctx = cv.getContext("2d"); if(!ctx) return;
+    var dark = isDarkScheme(), W = 152, H = 84, x, y;
+    var ink = dark ? "#0b0914" : "#2b2350", halo = dark ? "#7d6fc4" : "#2b2350";
+    var wall = dark ? "#2a2540" : "#e4defc", wall2 = dark ? "#241f38" : "#d8d0f8", floor = dark ? "#3a2f2a" : "#e8c9a0", floor2 = dark ? "#33291f" : "#dcb98c", sky = dark ? "#1c2350" : "#a9d8ff";
+    ctx.fillStyle = wall; ctx.fillRect(0, 0, W, 58);
+    ctx.fillStyle = wall2; for(x = 4; x < W; x += 12) ctx.fillRect(x, 0, 1, 58);
+    ctx.fillStyle = floor; ctx.fillRect(0, 58, W, H-58);
+    ctx.fillStyle = floor2; for(y = 64; y < H; y += 6) ctx.fillRect(0, y, W, 1);
+    ctx.fillStyle = ink; ctx.fillRect(0, 57, W, 1);
+    ctx.fillStyle = ink; ctx.fillRect(64, 10, 24, 18); ctx.fillStyle = sky; ctx.fillRect(65, 11, 22, 16);
+    ctx.fillStyle = ink; ctx.fillRect(75, 11, 1, 16); ctx.fillRect(65, 18, 22, 1);
+    ctx.fillStyle = dark ? "#f3f0c8" : "#fff3b0"; if(dark){ ctx.fillRect(80, 13, 3, 3); } else { ctx.fillRect(68, 13, 4, 4); }
+    if(roomOn("rug")){ ctx.fillStyle = dark ? "#4a3a80" : "#b9a7ff"; ctx.fillRect(30, 70, 92, 9); ctx.fillStyle = dark ? "#5d4aa0" : "#d3c8ff"; ctx.fillRect(32, 72, 88, 5); }
+    if(roomOn("lamp")) pxDraw(ctx, PX_LAMP, 1, 53, PX_ITEM_PAL, ink);
+    if(roomOn("plant")) pxDraw(ctx, PX_PLANT, 54, 56, PX_ITEM_PAL, ink);
+    if(roomOn("tree")) pxDraw(ctx, PX_TREE, 88, 53, PX_ITEM_PAL, ink);
+    pxPaint(ctx, pxPerson(0), 12, 46, halo); pxPaint(ctx, pxPerson(1), 128, 46, halo);
+    var me = (S.deviceUser === 1) ? 1 : 0;
+    pxDraw(ctx, PX_YOU, (me === 0 ? 12 : 128) + 3, 40, PX_ITEM_PAL, dark ? "#f6c453" : "#6f4fd0");
+    [["rum",32],["atena",68],["thor",104]].forEach(function(pr){
+      var pose = poseOf(calc.hearts[pr[0]]), yy = 52;
+      pxPaint(ctx, pxCat(pr[0], pose, accOf(pr[0]), ink), pr[1], yy, null);
+      if(pose === "happy") pxDraw(ctx, PX_HEART, pr[1]+5, yy-8, PX_ITEM_PAL, ink);
+      else if(pose === "upset") pxDraw(ctx, PX_DOTS, pr[1]+5, yy-3, PX_ITEM_PAL, ink);
+      else pxDraw(ctx, PX_SCRIB, pr[1]+5, yy-5, PX_ITEM_PAL, ink);
+    });
+  }
+  function heartsEl(hearts){
+    var row = h("span",{class:"hearts", title:fmtHalf(hearts)+" of 5 hearts"});
+    for(var n = 1; n <= 5; n++) row.appendChild(h("i",{class:(hearts >= n ? "on" : hearts >= n - 0.5 ? "half" : "")}));
+    return row;
+  }
+  function chipBtn(label, on, locked, onClick){
+    return h("button",{class:"wchip"+(on?" on":"")+(locked?" locked":""), onClick: locked ? function(){} : onClick, text:(locked?"🔒 ":"")+label});
+  }
+
+  function viewCats(){
+    var wrap = h("div",{class:"content"});
+    var r = catRoomState(), calc = catRoomCalc();
+    var me = (S.deviceUser === 0 || S.deviceUser === 1) ? S.deviceUser : 0;
+    var todayStr = ymd(TODAY);
+
+    // ----- the room -----
+    var cv = h("canvas",{class:"cat-cv", width:"152", height:"84", role:"img",
+      "aria-label":"The cat room: "+CAT_IDS.map(function(k){ return CAT_NAME[k]+" is "+moodWord(calc.hearts[k]).toLowerCase(); }).join(", ")});
+    paintCatRoom(cv, calc);
+    var nextMs = STREAK_MILESTONES.filter(function(m){ return m > calc.streak; })[0];
+    var roomCard = h("div",{class:"vs-card", style:"padding:12px;"},
+      cv,
+      h("div",{style:"display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;"},
+        h("img",{src:"./icons/streak.png", alt:"", style:"width:20px;height:20px;"}),
+        h("div",{style:"font-weight:700;font-size:14px;", text: calc.streak + (calc.streak === 1 ? " day" : " days") + " with nothing forgotten"}),
+        h("div",{style:"font-size:12px;color:var(--muted);margin-left:auto;", text: nextMs ? "Next: "+nextMs+" days" : "Past every milestone"})
+      )
+    );
+    if(bothOnHoliday()) roomCard.appendChild(h("div",{class:"cat-note", text:"Holiday mode: the cats are resting. Nothing is lost while you're both away."}));
+    if(catNote) roomCard.appendChild(h("div",{class:"cat-note", text:catNote}));
+    wrap.appendChild(roomCard);
+
+    // ----- the three cats -----
+    wrap.appendChild(h("div",{class:"section-title", text:"The babies"}));
+    CAT_IDS.forEach(function(k){
+      var hv = calc.hearts[k], lv = calc.levels[k], given = treatsOn(k, todayStr);
+      var card = h("div",{class:"vs-card", style:"padding:14px;"});
+      card.appendChild(h("div",{style:"display:flex;align-items:center;gap:10px;"},
+        h("img",{src:CAT_BY[k].img, alt:"", style:"width:44px;height:44px;border-radius:50%;border:2px solid var(--ink);flex-shrink:0;"}),
+        h("div",{style:"flex:1;min-width:0;"},
+          h("div",{style:"font-weight:700;font-size:16px;", text:CAT_NAME[k]}),
+          h("div",{style:"font-size:11.5px;color:var(--muted);", text:CAT_AREA[k]})
+        ),
+        h("div",{style:"text-align:right;flex-shrink:0;"},
+          heartsEl(hv),
+          h("div",{style:"font-size:11.5px;color:var(--muted);margin-top:3px;", text:moodWord(hv)})
+        )
+      ));
+      card.appendChild(h("div",{style:"display:flex;justify-content:space-between;font-size:12px;font-weight:700;margin:12px 0 5px;"},
+        h("span",{text:"Level "+lv.level+(lv.level > 30 ? " ★" : "")}),
+        h("span",{style:"color:var(--muted);", text:lv.into+" / "+lv.cost+" XP"})
+      ));
+      card.appendChild(h("div",{class:"vs-bar"}, h("div",{class:"vs-fill", style:"width:"+Math.round(lv.into / lv.cost * 100)+"%;background:linear-gradient(135deg,var(--accent1),var(--accent2));"})));
+      if(calc.open[k]){
+        card.appendChild(h("div",{class:"cat-note", text:"Forgotten: "+calc.openNow[k].join(", ")+". "+CAT_NAME[k]+" won't recover, or go past 3 hearts with treats, until it's ticked or skipped."}));
+      }
+      card.appendChild(h("div",{style:"display:flex;align-items:center;gap:10px;margin-top:12px;"},
+        h("button",{class:"btn primary", style:"flex:none;width:auto;padding:8px 14px;font-size:13.5px;display:flex;align-items:center;gap:6px;",
+          onClick:function(){ giveTreat(k); }},
+          h("span",{text:"Give a treat · "+TREAT_COST}),
+          h("img",{src:"./icons/purr.png", alt:"Purrs", style:"width:15px;height:15px;"})),
+        h("div",{style:"font-size:12px;color:var(--muted);", text:given+" of "+TREATS_PER_DAY+" today"})
+      ));
+      wrap.appendChild(card);
+    });
+
+    // ----- Purrs (moved here from the old Rewards section) -----
+    var balRow = h("div",{style:"display:flex;justify-content:space-around;gap:12px;"});
+    [0,1].forEach(function(p){
+      balRow.appendChild(h("div",{style:"flex:1;text-align:center;padding:10px 4px;border-radius:10px;background:"+PC[p].c+"22;"},
+        h("div",{style:"font-size:12px;font-weight:700;color:"+PC[p].c, text:S.names[p]}),
+        h("div",{style:"font-size:20px;font-weight:800;margin-top:2px;color:"+PC[p].c+";display:flex;align-items:center;justify-content:center;gap:5px;"},
+          h("img",{src:"./icons/purr.png", alt:"Purrs", style:"width:22px;height:22px;"}),
+          h("span",{text:String(S.balances[p]||0)})
+        )
+      ));
+    });
+    wrap.appendChild(h("div",{class:"vs-card"}, balRow,
+      h("div",{style:"font-size:11.5px;color:var(--muted);margin-top:10px;text-align:center;line-height:1.4;", text:"A treat costs "+TREAT_COST+" Purrs and gives one heart. Whoever taps pays."})));
+
+    // ----- what happened this week -----
+    wrap.appendChild(h("div",{class:"section-title", text:"This week"}));
+    var evCard = h("div",{class:"vs-card"});
+    if(!calc.events.length){
+      evCard.appendChild(h("div",{style:"font-size:13px;color:var(--muted);text-align:center;", text:"Nothing lost in the last 7 days."}));
+    } else {
+      calc.events.slice(0, 12).forEach(function(e, n){
+        var d = parseYmd(e.day);
+        evCard.appendChild(h("div",{style:"padding:8px 0;"+(n ? "border-top:1px solid var(--border);" : "")},
+          h("div",{style:"font-size:11px;color:var(--muted);font-weight:700;", text: e.day === todayStr ? "Today" : DOW_SHORT[d.getDay()]+" "+d.getDate()}),
+          h("div",{style:"font-size:13.5px;line-height:1.4;margin-top:2px;", text:lossText(e)})
+        ));
+      });
+      if(calc.events.length > 12) evCard.appendChild(h("div",{style:"font-size:12px;color:var(--muted);text-align:center;padding-top:8px;", text:"And "+(calc.events.length - 12)+" more."}));
+    }
+    wrap.appendChild(evCard);
+
+    // ----- wardrobe -----
+    wrap.appendChild(h("div",{class:"section-title", text:"Wardrobe"}));
+    var wd = h("div",{class:"vs-card"});
+    wd.appendChild(h("div",{class:"wlabel", text:S.names[me]+"'s clothes"}));
+    var wearRow = h("div",{class:"wrow"});
+    WEAR_ORDER.forEach(function(item){
+      var locked = !wearUnlocked(item), on = wearOn(me, item);
+      wearRow.appendChild(chipBtn(WEAR_NAME[item], on, locked, function(){ crSet("wear:"+me+":"+item, !on); }));
+    });
+    wd.appendChild(wearRow);
+    CAT_IDS.forEach(function(k){
+      wd.appendChild(h("div",{class:"wlabel", text:CAT_NAME[k]+" wears"}));
+      var cur = accOf(k), row = h("div",{class:"wrow"});
+      [["none","Nothing"],["collar","Collar"],["bow","Bow"]].forEach(function(a){
+        var locked = a[0] !== "none" && !stepUnlocked(a[0]);
+        row.appendChild(chipBtn(a[1], cur === a[0], locked, function(){ crSet("acc:"+k, a[0]); }));
+      });
+      wd.appendChild(row);
+    });
+    wd.appendChild(h("div",{class:"wlabel", text:"The room"}));
+    var roomRow = h("div",{class:"wrow"});
+    ["rug","plant","tree","lamp"].forEach(function(item){
+      var locked = !stepUnlocked(item), on = roomOn(item);
+      roomRow.appendChild(chipBtn(ROOM_NAME[item], on, locked, function(){ crSet("room:"+item, !on); }));
+    });
+    wd.appendChild(roomRow);
+    var left = CAT_UNLOCKS.length - Math.min(r.unlocked, CAT_UNLOCKS.length);
+    wd.appendChild(h("div",{style:"font-size:11.5px;color:var(--muted);margin-top:12px;line-height:1.4;",
+      text: left > 0 ? "Next to unlock: "+CAT_UNLOCKS[r.unlocked].label+". A new item opens when a cat reaches level 2, 4, 6, 8, 10 and then every 5."
+                     : "Everything in the starter pack is unlocked. You each choose your own clothes; the cats and the room are shared."}));
+    wrap.appendChild(wd);
+
+    // ----- the rules, short -----
+    wrap.appendChild(h("div",{class:"section-title", text:"How it works"}));
+    var rules = h("div",{class:"vs-card", style:"font-size:12.5px;line-height:1.55;"});
+    [ "Every task belongs to a cat. Do it on its day and that cat earns XP.",
+      "A day late: −1 heart. Moved: −1. Skipped: −½. Forgotten for two days: −2, and −½ for the other two.",
+      "A Daily task counts half, for hearts and for XP.",
+      "Cats get 1 heart back each day. A cat with a forgotten task waits until it's ticked or skipped.",
+      "A cat at 2 hearts or fewer earns half XP. XP is never lost, and the cats never leave."
+    ].forEach(function(t){ rules.appendChild(h("div",{style:"padding:3px 0;", text:"• "+t})); });
+    wrap.appendChild(rules);
+    return wrap;
+  }
+
   function viewLogros(){
     var wrap=h("div",{class:"content"});
 
@@ -3094,20 +3681,8 @@
     var total=counts[0]+counts[1];
     var leader = counts[0]===counts[1] ? -1 : (counts[0]>counts[1]?0:1);
 
-    // Big Olympaws House level header — cooperative framing replaces the leader trophy.
-    var lvl = coupleLevelInfo();
-    var prevThreshold = lvl.level * lvl.level * 25;
-    var span = Math.max(1, lvl.nextThreshold - prevThreshold);
-    var into = Math.max(0, lvl.total - prevThreshold);
-    var progressPct = Math.min(100, Math.round(into / span * 100));
-    var levelCard = h("div",{class:"vs-card", style:"text-align:center;padding:22px 18px 20px;"},
-      h("img",{src:"./icons/level.png", alt:"Olympaws House", style:"width:120px;height:120px;display:block;margin:0 auto 6px;"}),
-      h("div",{style:"font-size:12px;letter-spacing:0.2em;text-transform:uppercase;color:var(--muted);font-weight:700;", text:"Olympaws House"}),
-      h("div",{style:"font-size:30px;font-weight:800;margin-top:2px;", text:"Level "+lvl.level}),
-      h("div",{class:"vs-bar", style:"margin-top:14px;"}, h("div",{class:"vs-fill", style:"width:"+progressPct+"%;background:linear-gradient(135deg,var(--accent1),var(--accent2));"})),
-      h("div",{style:"font-size:12px;color:var(--muted);font-weight:600;margin-top:8px;", text: lvl.toNext+" pts to Level "+(lvl.level+1)})
-    );
-    wrap.appendChild(levelCard);
+    // (v166: the Olympaws House level lived here. The cats' own levels in the
+    // Cats tab replace it.)
 
     var card=h("div",{class:"vs-card"});
     [0,1].forEach(function(p){
@@ -3200,65 +3775,8 @@
     }));
     wrap.appendChild(bdCard);
 
-    // ---------- Rewards (Phase 3) ----------
-    wrap.appendChild(h("div",{class:"section-title", text:"Rewards"}));
-    var rwCard = h("div",{class:"vs-card"});
-    // Per-person Purr balances
-    var balRow = h("div",{style:"display:flex;justify-content:space-around;gap:12px;margin-bottom:8px;"});
-    [0,1].forEach(function(p){
-      balRow.appendChild(h("div",{style:"flex:1;text-align:center;padding:10px 4px;border-radius:10px;background:"+PC[p].c+"22;"},
-        h("div",{style:"font-size:12px;font-weight:700;color:"+PC[p].c, text:S.names[p]}),
-        h("div",{style:"font-size:20px;font-weight:800;margin-top:2px;color:"+PC[p].c+";display:flex;align-items:center;justify-content:center;gap:5px;"},
-          h("img",{src:"./icons/purr.png", alt:"Purrs", style:"width:22px;height:22px;"}),
-          h("span",{text:String(S.balances[p])})
-        )
-      ));
-    });
-    rwCard.appendChild(balRow);
-    // Reward catalog
-    if(!S.rewards.length){
-      rwCard.appendChild(h("div",{style:"text-align:center;color:var(--muted);font-size:13px;padding:14px 0 6px;", text:"No rewards yet. Add one!"}));
-    } else {
-      S.rewards.forEach(function(r){
-        rwCard.appendChild(h("div",{style:"display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--border);"},
-          h("div",{style:"flex:1;min-width:0;cursor:pointer;", onClick:function(){ openReward(r); }},
-            h("div",{style:"font-weight:600;font-size:14.5px;", text:r.name}),
-            h("div",{style:"font-size:12px;color:var(--muted);margin-top:3px;display:flex;align-items:center;gap:4px;"},
-              h("img",{src:"./icons/purr.png", alt:"Purrs", style:"width:14px;height:14px;"}),
-              h("span",{text:String(r.cost)})
-            )
-          ),
-          h("button",{class:"btn primary", style:"flex:none;padding:8px 14px;font-size:13px;border-radius:18px;width:auto;",
-            onClick:function(e){ e.stopPropagation(); redeemReward(r); }, text:"Redeem"})
-        ));
-      });
-    }
-    rwCard.appendChild(h("button",{
-      style:"width:100%;margin-top:14px;padding:10px;border:1.5px dashed var(--border);border-radius:11px;background:transparent;color:var(--muted);font:inherit;font-weight:700;cursor:pointer;",
-      onClick:function(){ openReward(); }, text:"+ Add reward"
-    }));
-    wrap.appendChild(rwCard);
-
-    // Recent redemptions log (most recent 5)
-    if(S.redemptions.length){
-      wrap.appendChild(h("div",{class:"section-title", text:"Recent redemptions"}));
-      var logCard = h("div",{class:"vs-card"});
-      var log = S.redemptions.slice().sort(function(a,b){ return (b.id||0)-(a.id||0); }).slice(0,5);
-      log.forEach(function(red, i){
-        var rby = (red.by===0||red.by===1) ? red.by : 0; // guard malformed/synced data
-        logCard.appendChild(h("div",{style:"display:flex;justify-content:space-between;align-items:center;padding:9px 0;"+(i<log.length-1?"border-bottom:1px solid var(--border);":"")},
-          h("div",{style:"flex:1;min-width:0;"},
-            h("div",{style:"font-weight:600;font-size:14px;", text:red.rewardName}),
-            h("div",{style:"font-size:11.5px;color:var(--muted);margin-top:2px;", text:(S.names[rby]||"?")+" · "+formatWhen(red.redeemedAt)})
-          ),
-          h("div",{style:"font-weight:700;font-size:13px;color:"+PC[rby].c+";display:flex;align-items:center;gap:3px;"},
-            h("span",{text:"-"+red.rewardCost}),
-            h("img",{src:"./icons/purr.png", alt:"Purrs", style:"width:14px;height:14px;"})
-          )
-        ));
-      });
-      wrap.appendChild(logCard);
-    }
+    // (v166: the Rewards catalog and redemption log lived here. Purrs now buy
+    // cat treats in the Cats tab. S.rewards / S.redemptions stay in the data.)
 
     // ---------- Badges, per person ----------
     // Two sections — each person has their own copy of every badge so completion
@@ -3714,6 +4232,7 @@
       effort:effortOf(c), pinned:!!c.pinned, rotate:!!c.rotate,
       linkedAfter: c.linkedAfter ? { taskId:c.linkedAfter.taskId, days:c.linkedAfter.days||1 } : null,
       notes: c.notes || "",
+      cat: c.cat || "",
       recurrenceMode: c.recurrenceMode || "calendar",
       isOneTime: oneTime, oneTimeDate: oneTime ? (c.startDate || ymd(TODAY)) : ymd(TODAY) };
     draftOriginal=JSON.stringify(draft);
@@ -3739,6 +4258,8 @@
     }
     var notes = (d.notes || "").trim();
     if(notes) target.notes = notes; else delete target.notes;
+    // Which cat the task belongs to. "" = decide from the name (see catOf).
+    if(d.cat) target.cat = d.cat; else delete target.cat;
     delete target.dayOfMonth; delete target.schedule; delete target.timesPerWeek; delete target.linkedAfter;
     if(d.isOneTime){
       // One-time tasks: a single occurrence on the chosen day, no series.
@@ -3881,7 +4402,17 @@
       onInput:function(e){ d.notes=e.target.value; }
     });
     notesIn.value = d.notes || "";
-    var modalBody=[ field("Name", nameIn), field("Emoji (optional)", emojiIn), field("Notes (optional)", notesIn) ];
+    // Cat picker (v166): whose task this is in the cat room. "Auto" guesses
+    // from the name as you type it; the hint says what Auto currently means.
+    var catSeg=h("div",{class:"seg"});
+    var autoCat = catOf({ name:d.name });
+    [["","Auto"],["rum","Rum"],["atena","Atena"],["thor","Thor"],["all","All"]].forEach(function(pair){
+      catSeg.appendChild(h("button",{class:((d.cat||"")===pair[0]?"on":""), onClick:function(){ d.cat=pair[0]; render(); }, text:pair[1]}));
+    });
+    var catField = h("div",{}, catSeg, h("div",{style:"font-size:11.5px;color:var(--muted);margin-top:6px;line-height:1.4;",
+      text: d.cat ? (d.cat==="all" ? "Counts for all three cats." : "Counts for "+CAT_NAME[d.cat]+".")
+                  : "Auto: by its name this counts for "+(autoCat==="all" ? "all three cats" : CAT_NAME[autoCat])+"."}));
+    var modalBody=[ field("Name", nameIn), field("Emoji (optional)", emojiIn), field("Notes (optional)", notesIn), field("Cat", catField) ];
     // ---------- One-time editor ----------
     // Slim version of the editor: name / icon / notes (above), difficulty,
     // who, single date picker. No frequency, no weekday chips, no recurrence
@@ -4706,6 +5237,7 @@
   // (never user data), so it's safe to inject via h(..., {html:...}).
   var SVG_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
   var ICON_SVG = {
+    cats:  SVG_OPEN+'<circle cx="7" cy="9" r="2"/><circle cx="17" cy="9" r="2"/><circle cx="12" cy="6" r="2"/><path d="M7.5 16.5c0-2.5 2-4.5 4.5-4.5s4.5 2 4.5 4.5c0 2-1.5 3.5-4.5 3.5s-4.5-1.5-4.5-3.5z"/></svg>',
     home:  SVG_OPEN+'<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg>',
     cal:   SVG_OPEN+'<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
     tasks: SVG_OPEN+'<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/></svg>',
@@ -4869,10 +5401,10 @@
   }
 
   function nav(){
-    var tabs=[["today","home","Today"],["month","cal","Month"],["tasks","tasks","Tasks"],["logros","stats","Stats"]];
+    var tabs=[["today","home","Today"],["month","cal","Month"],["tasks","tasks","Tasks"],["cats","cats","Cats"],["logros","stats","Stats"]];
     var n=h("div",{class:"nav"});
     tabs.forEach(function(t){
-      n.appendChild(h("button",{class:(S.tab===t[0]?"active":""), onClick:function(){ S.tab=t[0]; render(); }},
+      n.appendChild(h("button",{class:(S.tab===t[0]?"active":""), onClick:function(){ if(S.tab!==t[0]) catNote=""; S.tab=t[0]; render(); }},
         h("span",{class:"ic",html:ICON_SVG[t[1]]}), t[2]));
     });
     return n;
@@ -4898,8 +5430,10 @@
     if(S.tab==="today") body=viewToday();
     else if(S.tab==="month") body=viewMonth();
     else if(S.tab==="tasks") body=viewTasks();
+    else if(S.tab==="cats") body=viewCats();
     else body=viewLogros();
     root.appendChild(body);
+    checkCatLosses(); // queue a cat message for any heart loss this phone hasn't shown yet
     if(S.tab==="today"||S.tab==="tasks"){ root.appendChild(h("button",{class:"fab", text:"+", onClick:function(){ S.modal="addChoose"; render(); }})); }
     root.appendChild(nav());
     // Surface any queued cat popup (badge unlock / Purr milestone) once no other
@@ -4941,11 +5475,12 @@
   ensureOccurrences();
   clampBalances();
   updateMaxStreaks();
+  var bootCat = syncCatUnlocks();
   var bootUnlocked = evaluateBadges();
   // Persist whatever the migration / evaluation produced so the popup
   // doesn't fire again next load if the user dismisses without tapping
   // anything else that triggers save().
-  if(bootUnlocked && bootUnlocked.length) saveLocal();
+  if(bootCat || (bootUnlocked && bootUnlocked.length)) saveLocal();
   render();
   if(isAuthed()){
     pullState();
