@@ -299,7 +299,7 @@
   // ---------- constants ----------
   // Bump alongside sw.js's CACHE on every shipping change so the Settings
   // footer reflects the bundle the user is actually running.
-  var APP_VERSION = "v167";
+  var APP_VERSION = "v168";
   var PC = [ {c:"#2196F3",bg:"#e8f4fd"}, {c:"#E91E63",bg:"#fce4ec"} ]; // person colors
   var FC = { "Daily":"#FF6B35", "Weekly":"#4CAF50", "Biweekly":"#9C27B0", "Monthly":"#FF9800" };
   // Difficulty / effort: the weight used to split the workload fairly.
@@ -3054,10 +3054,17 @@
     { id:"tree",     label:"Cat tree",  room:"tree" },
     { id:"bow",      label:"Bow",       acc:"bow" },
     { id:"hoodie",   label:"Hoodies",   wear:["hoodie"] },
-    { id:"lamp",     label:"Lamp",      room:"lamp" }
+    { id:"lamp",     label:"Lamp",      room:"lamp" },
+    // v168: five more clothes each, after the starter pack.
+    { id:"socks",      label:"Socks",      wear:["socks"] },
+    { id:"scarf",      label:"Scarves",    wear:["scarf"] },
+    { id:"beanie",     label:"Beanies",    wear:["beanie"] },
+    { id:"jumper",     label:"Jumpers",    wear:["jumper"] },
+    { id:"sunglasses", label:"Sunglasses", wear:["sunglasses"] }
   ];
-  var WEAR_ORDER = ["tee","trousers","hoodie","slippers"];
-  var WEAR_NAME = { tee:"T-shirt", trousers:"Trousers", hoodie:"Hoodie", slippers:"Slippers" };
+  // Drawing order, bottom layer first (a hoodie goes over a jumper, slippers over socks).
+  var WEAR_ORDER = ["tee","trousers","jumper","hoodie","socks","slippers","scarf","sunglasses","beanie"];
+  var WEAR_NAME = { tee:"T-shirt", trousers:"Trousers", hoodie:"Hoodie", slippers:"Slippers", socks:"Socks", scarf:"Scarf", beanie:"Beanie", jumper:"Jumper", sunglasses:"Sunglasses" };
   var ROOM_NAME = { rug:"Rug", plant:"Plant", tree:"Cat tree", lamp:"Lamp" };
   var catCalcCache = null;
   var catNote = "";          // one-line feedback under the room (transient)
@@ -3114,8 +3121,14 @@
     var t = S.treats && S.treats[cat+"_"+dayStr];
     return (t && Array.isArray(t.by)) ? (t.by[0]||0) + (t.by[1]||0) : 0;
   }
-  function crGet(key, def){ var s = catRoomState().set[key]; return (s && typeof s === "object" && "v" in s) ? s.v : def; }
-  function crSet(key, v){ catRoomState().set[key] = { v:v, lm:Date.now() }; save(); render(); }
+  // Wardrobe choices (who wears what, the cats' collar or bow, which room
+  // items are out) belong to THIS phone only since v168: Nico and Caro each
+  // dress the whole room their own way and nothing about the look syncs.
+  // (v166/v167 kept them in the synced catRoom.set, which is now ignored.)
+  var wardrobeLocal = load("nh_wardrobe", {});
+  if(!wardrobeLocal || typeof wardrobeLocal !== "object" || Array.isArray(wardrobeLocal)) wardrobeLocal = {};
+  function crGet(key, def){ return Object.prototype.hasOwnProperty.call(wardrobeLocal, key) ? wardrobeLocal[key] : def; }
+  function crSet(key, v){ wardrobeLocal[key] = v; try{ localStorage.setItem("nh_wardrobe", JSON.stringify(wardrobeLocal)); }catch(e){} render(); }
   function unlockSteps(level){
     var n = 0;
     [2,4,6,8,10].forEach(function(L){ if(level >= L) n++; });
@@ -3342,11 +3355,21 @@
     { tee:{y:9,pal:{t:"#3f7fd0"},rows:["..tttttttt..",".tttttttttt.",".tttttttttt.","..tttttttt..","..tttttttt..","..tttttttt.."]},
       trousers:{y:15,pal:{p:"#34323f"},rows:["..pppppppp..","..ppp..ppp..","..ppp..ppp..","..ppp..ppp..","..ppp..ppp.."]},
       hoodie:{y:8,pal:{j:"#6a55c9",k:"#f4f2ee",q:"#5846ad"},rows:["...jj..jj...","..jjjjjjjj..",".jjjjjjjjjj.",".jjjjkkjjjj.",".jjjjjjjjjj.","..jjqqqqjj..","..jjqqqqjj.."]},
-      slippers:{y:20,pal:{f:"#c9a36a"},rows:[".ffff..ffff."]} },
+      slippers:{y:20,pal:{f:"#c9a36a"},rows:[".ffff..ffff."]},
+      socks:{y:19,pal:{a:"#d94f3d",k:"#f4f2ee"},rows:["..aaa..aaa..",".kkkk..kkkk."]},
+      scarf:{y:8,pal:{r:"#d94f3d",d:"#a8382a"},rows:["...rrrrrr...","....rd......","....rd......"]},
+      beanie:{y:0,pal:{b:"#2e8b57",r:"#f4f2ee"},rows:["...bbbbbb...","..bbbbbbbb..","..rrrrrrrrr."]},
+      jumper:{y:9,pal:{j:"#2e8b57",q:"#f4f2ee"},rows:["..jjjjjjjj..",".jjjjjjjjjj.",".qqqqqqqqqq.",".jjjjjjjjjj.","..qqqqqqqq..","..jjjjjjjj.."]},
+      sunglasses:{y:4,pal:{g:"#16131f",l:"#7f90c0"},rows:["...lggglg...","...gg..gg..."]} },
     { tee:{y:9,pal:{t:"#e9618c"},rows:["...tttttt...","..tttttttt..","..tttttttt..","...tttttt...","...tttttt...","...tttttt..."]},
       trousers:{y:15,pal:{p:"#4a5a8a"},rows:["...pppppp...","...pppppp...","...pp..pp...","...pp..pp...","...pp..pp..."]},
       hoodie:{y:9,pal:{j:"#2f9c95",k:"#f4f2ee",q:"#257f79"},rows:["...jjjjjj...","..jjjjjjjj..","..jjjkkjjj..","..jjjjjjjj..","...jqqqqj...","...jqqqqj..."]},
-      slippers:{y:20,pal:{f:"#f3d36b"},rows:["..fff..fff.."]} }
+      slippers:{y:20,pal:{f:"#f3d36b"},rows:["..fff..fff.."]},
+      socks:{y:19,pal:{a:"#5d6cf2",k:"#f4f2ee"},rows:["...aa..aa...","...kk..kk..."]},
+      scarf:{y:8,pal:{r:"#f6c453",d:"#d39a22"},rows:["...rrrrrr...","....rd......","....rd......"]},
+      beanie:{y:0,pal:{b:"#5d6cf2",r:"#f4f2ee"},rows:["...bbbbbb...","..rrrrrrrr.."]},
+      jumper:{y:9,pal:{j:"#5d6cf2",q:"#f4f2ee"},rows:["...jjjjjj...","..jjjjjjjj..","..qqqqqqqq..","..jjjjjjjj..","...qqqqqq...","...jjjjjj..."]},
+      sunglasses:{y:4,pal:{g:"#16131f",l:"#7f90c0"},rows:["...lggglg...","...gg..gg..."]} }
   ];
   function pxGrid(rows, pal){ return rows.map(function(row){ return row.split("").map(function(ch){ return ch === "." ? null : (pal[ch] || "#f0f"); }); }); }
   function pxOverlay(g, rows, pal, y){ rows.forEach(function(row, r){ for(var c = 0; c < row.length; c++){ if(row[c] !== ".") g[y+r][c] = pal[row[c]] || "#f0f"; } }); return g; }
@@ -3502,13 +3525,15 @@
     // ----- wardrobe -----
     wrap.appendChild(h("div",{class:"section-title", text:"Wardrobe"}));
     var wd = h("div",{class:"vs-card"});
-    wd.appendChild(h("div",{class:"wlabel", text:S.names[me]+"'s clothes"}));
-    var wearRow = h("div",{class:"wrow"});
-    WEAR_ORDER.forEach(function(item){
-      var locked = !wearUnlocked(item), on = wearOn(me, item);
-      wearRow.appendChild(chipBtn(WEAR_NAME[item], on, locked, function(){ crSet("wear:"+me+":"+item, !on); }));
+    [me, 1 - me].forEach(function(p){
+      wd.appendChild(h("div",{class:"wlabel", text:S.names[p]+"'s clothes"}));
+      var wearRow = h("div",{class:"wrow"});
+      WEAR_ORDER.forEach(function(item){
+        var locked = !wearUnlocked(item), on = wearOn(p, item);
+        wearRow.appendChild(chipBtn(WEAR_NAME[item], on, locked, function(){ crSet("wear:"+p+":"+item, !on); }));
+      });
+      wd.appendChild(wearRow);
     });
-    wd.appendChild(wearRow);
     CAT_IDS.forEach(function(k){
       wd.appendChild(h("div",{class:"wlabel", text:CAT_NAME[k]+" wears"}));
       var cur = accOf(k), row = h("div",{class:"wrow"});
@@ -3527,8 +3552,8 @@
     wd.appendChild(roomRow);
     var left = CAT_UNLOCKS.length - Math.min(r.unlocked, CAT_UNLOCKS.length);
     wd.appendChild(h("div",{style:"font-size:11.5px;color:var(--muted);margin-top:12px;line-height:1.4;",
-      text: left > 0 ? "Next to unlock: "+CAT_UNLOCKS[r.unlocked].label+". A new item opens when a cat reaches level 2, 4, 6, 8, 10 and then every 5."
-                     : "Everything in the starter pack is unlocked. You each choose your own clothes; the cats and the room are shared."}));
+      text: (left > 0 ? "Next to unlock: "+CAT_UNLOCKS[r.unlocked].label+". A new item opens when a cat reaches level 2, 4, 6, 8, 10 and then every 5. "
+                      : "Everything is unlocked. ") + "What you choose here only shows on this phone."}));
     wrap.appendChild(wd);
 
     // ----- the rules, short -----
