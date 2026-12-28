@@ -308,7 +308,7 @@
   // ---------- constants ----------
   // Bump alongside sw.js's CACHE on every shipping change so the Settings
   // footer reflects the bundle the user is actually running.
-  var APP_VERSION = "v174";
+  var APP_VERSION = "v175";
   var PC = [ {c:"#2196F3",bg:"#e8f4fd"}, {c:"#E91E63",bg:"#fce4ec"} ]; // person colors
   var FC = { "Daily":"#FF6B35", "Weekly":"#4CAF50", "Biweekly":"#9C27B0", "Monthly":"#FF9800" };
   // Difficulty / effort: the weight used to split the workload fairly.
@@ -826,6 +826,7 @@
         if(key.slice(0, dash) !== idStr) return;
         var o = S.occurrences[key];
         if(!o || o.tombstone || o.done || o.cover != null) return;
+        if(o.past) return; // placed on a past day on purpose (v175): leave it there to be ticked
         var dStr = key.slice(dash + 1);
         if(dStr >= todayStr) return; // only past, still-undone cards roll
         overdue.push({ key: key, dStr: dStr, assignee: o.assignee });
@@ -2683,6 +2684,12 @@
     // manual:true so a moved linked-after child isn't swept by syncAfterChores'
     // orphan-drop (it has no parent at toDate-N) the instant save() runs.
     S.occurrences[toKey] = { assignee: srcAssignee, done: false, doneAt: null, pinned: true, manual: true, lm: Date.now() };
+    // v175: a card moved onto a PAST day was put there on purpose (to tick it
+    // on the day it was really done). Mark it so rollForwardOverdueLinked
+    // leaves it alone: before this, a linked card moved from today to yesterday
+    // was tombstoned at once and could not land back on today (today held the
+    // move tombstone), so the card vanished.
+    if(ymd(toDate) < ymd(TODAY)) S.occurrences[toKey].past = true;
     occSheetCtx.date = new Date(toDate); occSheetCtx.weekOffset = 0;
     save(); render();
   }
@@ -4630,6 +4637,7 @@
     // from sweeping it when the task is a linked-after child; pinned:true
     // keeps the series generator's hands off it.
     S.occurrences[key] = { assignee: ctx.assignee, done: false, doneAt: null, pinned: true, manual: true, lm: Date.now() };
+    if(ymd(day) < ymd(TODAY)) S.occurrences[key].past = true; // v175: added on a past day on purpose, see moveOccurrence
     // A done-and-archived one-time comes back into view for its new day.
     if(ch.kind === "oneTime" && ch.archived){ ch.archived = false; touch(ch); }
     addInstCtx = null; S.modal = null;
